@@ -17,6 +17,8 @@ jobs:
       - uses: actions/checkout@v5
       - run: docker compose build
       - run: docker compose run --rm spark pytest
-      # Real data: load one month twice and check it against the source file.
-      - run: docker compose run --rm spark python src/download.py --month 2024-01
-      - run: docker compose run --rm spark python src/ingest_bronze.py --month 2024-01 2024-01
+      # Real data. The two files have different column types and names. 2024-01 is
+      # loaded twice; each load is checked against the row count of its source file.
+      - run: docker compose run --rm spark python src/download.py --month 2023-01 2024-01
+      - run: docker compose run --rm spark python src/ingest_bronze.py --month 2023-01 2024-01 2024-01
+      - run: docker compose run --rm spark python src/profile_bronze.py
