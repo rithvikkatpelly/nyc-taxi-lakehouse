@@ -1,0 +1,11 @@
+# Data is downloaded and rebuilt, never committed
+data/
+lake/
+
+.env
+.venv/
+__pycache__/
+.pytest_cache/
+spark-warehouse/
+metastore_db/
+derby.log

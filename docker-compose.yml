@@ -1,0 +1,9 @@
+services:
+  # Run a step with: docker compose run --rm spark python src/<script>.py
+  spark:
+    build: .
+    working_dir: /app
+    volumes:
+      - .:/app
+    environment:
+      SPARK_DRIVER_MEMORY: ${SPARK_DRIVER_MEMORY:-4g}
