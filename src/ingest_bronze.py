@@ -16,9 +16,9 @@ from pyspark.sql import functions as F
 from config import BRONZE_TRIPS, LANDING, Month
 from spark_session import get_spark
 
-# The one schema every monthly file is cast to. TLC files differ between months:
-# passenger_count has been both a whole number and a decimal, and airport_fee has
-# also been written Airport_fee.
+# The one schema every monthly file is cast to. TLC has changed the files over time.
+# For example, 2023-01 stores passenger_count as a decimal and names a column
+# airport_fee; the 2024 files store a whole number and name it Airport_fee.
 #
 # Pickup and dropoff are New York wall-clock times without a time zone, so they
 # stay TIMESTAMP_NTZ (no time zone) and are never shifted.
