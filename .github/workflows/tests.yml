@@ -1,0 +1,22 @@
+name: Tests
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      SPARK_DRIVER_MEMORY: 2g
+    steps:
+      - uses: actions/checkout@v5
+      - run: docker compose build
+      - run: docker compose run --rm spark pytest
+      # Real data: load one month twice and check it against the source file.
+      - run: docker compose run --rm spark python src/download.py --month 2024-01
+      - run: docker compose run --rm spark python src/ingest_bronze.py --month 2024-01 2024-01
