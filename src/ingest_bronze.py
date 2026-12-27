@@ -14,6 +14,7 @@ from pyspark.sql import DataFrame, SparkSession
 from pyspark.sql import functions as F
 
 from config import BRONZE_TRIPS, LANDING, Month
+from lake import read_month, replace_month
 from spark_session import get_spark
 
 # The one schema every monthly file is cast to. TLC has changed the files over time.
@@ -90,20 +91,12 @@ def ingest_month(spark: SparkSession, month: Month, landing: Path = LANDING,
         .withColumn("_source_file", F.lit(source.name))
         .withColumn("_ingested_at", F.current_timestamp())
         .withColumn("_batch_month", F.lit(str(month)))
-        # The partition comes from the file, not the pickup time: files contain a few
-        # trips with wrong dates, and those must be replaced along with their file.
-        .withColumn("year", F.lit(month.year))
-        .withColumn("month", F.lit(month.month))
     )
-    (
-        batch.write.format("delta")
-        .mode("overwrite")
-        .option("replaceWhere", month.partition_filter)
-        .partitionBy("year", "month")
-        .save(str(table))
-    )
+    # The partition comes from the file, not the pickup time: files contain a few
+    # trips with wrong dates, and those must be replaced along with their file.
+    replace_month(batch, table, month)
 
-    stored = spark.read.format("delta").load(str(table)).where(month.partition_filter).count()
+    stored = read_month(spark, table, month).count()
     if stored != source_rows:
         raise RuntimeError(f"{month}: source has {source_rows} rows but bronze has {stored}")
     return stored

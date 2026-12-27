@@ -4,22 +4,10 @@ import pytest
 from pyspark.sql import functions as F
 
 from config import Month
+from helpers import trips
 from ingest_bronze import BRONZE_SCHEMA, conform, ingest_month
 
 JAN, FEB = Month(2024, 1), Month(2024, 2)
-
-
-def trips(spark, count, **overrides):
-    """A valid monthly file with count rows. Overrides are SQL expressions."""
-    values = {name: f"CAST(1 AS {kind})" for name, kind in BRONZE_SCHEMA.items()
-              if kind not in ("TIMESTAMP_NTZ", "STRING")}
-    values |= {
-        "tpep_pickup_datetime": "TIMESTAMP_NTZ '2024-01-15 08:30:00'",
-        "tpep_dropoff_datetime": "TIMESTAMP_NTZ '2024-01-15 08:45:00'",
-        "store_and_fwd_flag": "'N'",
-        **overrides,
-    }
-    return spark.range(count).select([F.expr(sql).alias(name) for name, sql in values.items()])
 
 
 @pytest.fixture

@@ -1,7 +1,7 @@
 from pyspark.sql import functions as F
 
+from helpers import trips
 from profile_bronze import profile, repeated_keys
-from test_ingest_bronze import trips
 
 
 def test_profile_counts_each_problem(spark):

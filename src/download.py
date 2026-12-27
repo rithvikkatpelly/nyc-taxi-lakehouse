@@ -10,10 +10,9 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from config import LANDING, Month
+from config import LANDING, ZONES_FILE, Month
 
 BASE_URL = "https://d37ci6vzurychx.cloudfront.net"
-ZONES_FILE = "taxi_zone_lookup.csv"
 
 
 def fetch(url: str, target: Path, force: bool = False) -> bool:

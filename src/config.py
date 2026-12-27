@@ -11,6 +11,11 @@ LANDING = Path(os.getenv("LANDING_DIR", ROOT / "data" / "landing"))
 LAKE = Path(os.getenv("LAKE_DIR", ROOT / "lake"))
 
 BRONZE_TRIPS = LAKE / "bronze" / "yellow_trips"
+SILVER_TRIPS = LAKE / "silver" / "yellow_trips"
+QUARANTINE_TRIPS = LAKE / "quarantine" / "yellow_trips"
+GOLD = LAKE / "gold"
+
+ZONES_FILE = "taxi_zone_lookup.csv"
 
 
 @dataclass(frozen=True, order=True)
