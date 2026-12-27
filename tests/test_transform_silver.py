@@ -21,7 +21,9 @@ def union(*frames):
     ({"tpep_dropoff_datetime": "TIMESTAMP_NTZ '2024-01-15 08:30:00'"}, "dropoff_not_after_pickup"),
     ({"tpep_dropoff_datetime": "TIMESTAMP_NTZ '2024-01-16 08:00:00'"}, "longer_than_12_hours"),
     ({"trip_distance": "0.0D"}, "distance_not_positive"),
-    ({"trip_distance": "200.1D"}, "distance_over_200_miles"),
+    ({"trip_distance": "200.1D", "tpep_dropoff_datetime": "TIMESTAMP_NTZ '2024-01-15 14:30:00'"},
+     "distance_over_200_miles"),
+    ({"trip_distance": "25.1D"}, "speed_over_100_mph"),  # in 15 minutes
     ({"fare_amount": "-3.0D"}, "negative_fare"),
     ({"fare_amount": "1000.01D"}, "fare_over_1000"),
     ({"tpep_pickup_datetime": "TIMESTAMP_NTZ '2023-12-31 23:59:00'",

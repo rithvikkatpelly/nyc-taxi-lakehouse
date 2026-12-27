@@ -35,8 +35,8 @@ def test_daily_zone_stats(spark):
     row = rows[0]
     assert (row["pickup_date"], row["pickup_zone"]) == (date(2024, 1, 15), "JFK Airport")
     assert (row["trips"], row["revenue"], float(row["avg_fare"])) == (2, Decimal("80.30"), 30.0)
-    # The cash trip has no recorded tip, so it must not pull the average down.
-    assert (row["card_trips"], row["avg_card_tip_pct"]) == (1, 20.0)
+    # The cash trip has no recorded tip, so it must not pull the tip rate down.
+    assert (row["card_trips"], row["card_fares"], row["card_tips"]) == (1, Decimal("20.00"), Decimal("4.00"))
 
 
 def test_hourly_demand_counts_how_often_each_weekday_occurred(spark):

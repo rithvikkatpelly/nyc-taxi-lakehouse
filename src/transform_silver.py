@@ -59,6 +59,9 @@ RULES = {
     "longer_than_12_hours": "timestampdiff(MINUTE, pickup_at, dropoff_at) > 720",
     "distance_not_positive": "trip_distance <= 0",
     "distance_over_200_miles": "trip_distance > 200",
+    # trip_distance / hours > 100, rearranged so that nothing is divided by zero.
+    "speed_over_100_mph": """dropoff_at > pickup_at AND
+        trip_distance * 3600 > 100 * timestampdiff(SECOND, pickup_at, dropoff_at)""",
     "negative_fare": "fare_amount < 0",
     "fare_over_1000": "fare_amount > 1000",
     "pickup_outside_month": "date_format(pickup_at, 'yyyy-MM') <> _batch_month",

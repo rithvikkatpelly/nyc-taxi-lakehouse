@@ -21,13 +21,19 @@ AIRPORTS = {1: "EWR", 132: "JFK", 138: "LGA"}  # taxi zone number -> airport
 
 
 def daily_zone_stats(silver: DataFrame) -> DataFrame:
-    """Trips, revenue, fares and card tips per day and pickup zone."""
+    """Trips, revenue, fares and card tips per day and pickup zone.
+
+    The tip rate is card_tips / card_fares. Averaging each trip's own percentage
+    would let a one-cent fare with a normal tip outweigh hundreds of other trips.
+    """
+    is_card = F.col("tip_pct").isNotNull()
     return silver.groupBy("pickup_date", "pickup_zone_id", "pickup_borough", "pickup_zone").agg(
         F.count("*").alias("trips"),
         F.sum("total_amount").alias("revenue"),
         F.round(F.avg("fare_amount"), 2).alias("avg_fare"),
         F.count("tip_pct").alias("card_trips"),
-        F.round(F.avg("tip_pct"), 2).alias("avg_card_tip_pct"),
+        F.sum(F.when(is_card, F.col("fare_amount"))).alias("card_fares"),
+        F.sum(F.when(is_card, F.col("tip_amount"))).alias("card_tips"),
     )
 
 
