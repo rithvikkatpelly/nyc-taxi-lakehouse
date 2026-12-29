@@ -10,7 +10,7 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
-from pyspark.sql import DataFrame, SparkSession
+from pyspark.sql import Column, DataFrame, SparkSession
 from pyspark.sql import functions as F
 
 from config import GOLD, SILVER_TRIPS, Month
@@ -18,6 +18,12 @@ from lake import read_month, replace_month
 from spark_session import get_spark
 
 AIRPORTS = {1: "EWR", 132: "JFK", 138: "LGA"}  # taxi zone number -> airport
+
+
+def revenue() -> Column:
+    """A reversed trip took place, so it counts as a trip, but the money was given back."""
+    kept = F.when(F.col("is_reversed"), F.lit(0).cast("decimal(10,2)")).otherwise(F.col("total_amount"))
+    return F.sum(kept).alias("revenue")
 
 
 def daily_zone_stats(silver: DataFrame) -> DataFrame:
@@ -29,7 +35,7 @@ def daily_zone_stats(silver: DataFrame) -> DataFrame:
     is_card = F.col("tip_pct").isNotNull()
     return silver.groupBy("pickup_date", "pickup_zone_id", "pickup_borough", "pickup_zone").agg(
         F.count("*").alias("trips"),
-        F.sum("total_amount").alias("revenue"),
+        revenue(),
         F.round(F.avg("fare_amount"), 2).alias("avg_fare"),
         F.count("tip_pct").alias("card_trips"),
         F.sum(F.when(is_card, F.col("fare_amount"))).alias("card_fares"),
@@ -58,12 +64,12 @@ def airport_trips(silver: DataFrame) -> DataFrame:
     rides = [
         silver.where(F.col(zone).isin(*AIRPORTS))
         .select("pickup_date", names[F.col(zone)].alias("airport"), F.lit(direction).alias("direction"),
-                "fare_amount", "total_amount", "trip_minutes")
+                "fare_amount", "total_amount", "is_reversed", "trip_minutes")
         for zone, direction in (("pickup_zone_id", "from airport"), ("dropoff_zone_id", "to airport"))
     ]
     return rides[0].unionByName(rides[1]).groupBy("pickup_date", "airport", "direction").agg(
         F.count("*").alias("trips"),
-        F.sum("total_amount").alias("revenue"),
+        revenue(),
         F.round(F.avg("fare_amount"), 2).alias("avg_fare"),
         F.round(F.avg("trip_minutes"), 1).alias("avg_minutes"),
     )

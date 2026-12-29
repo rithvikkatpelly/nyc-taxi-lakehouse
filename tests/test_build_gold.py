@@ -39,6 +39,15 @@ def test_daily_zone_stats(spark):
     assert (row["card_trips"], row["card_fares"], row["card_tips"]) == (1, Decimal("20.00"), Decimal("4.00"))
 
 
+def test_refunded_trip_counts_as_a_trip_but_not_as_revenue(spark):
+    trip = {"fare_amount": "10.0D", "total_amount": "15.0D"}
+    refund = {"fare_amount": "-10.0D", "total_amount": "-15.0D"}
+    row = daily_zone_stats(silver(
+        spark, ("2024-01-15 08:00:00", trip), ("2024-01-15 08:00:00", refund), ("2024-01-15 09:00:00", trip),
+    )).first()
+    assert (row["trips"], row["revenue"]) == (2, Decimal("15.00"))
+
+
 def test_hourly_demand_counts_how_often_each_weekday_occurred(spark):
     rows = hourly_demand(silver(
         spark,

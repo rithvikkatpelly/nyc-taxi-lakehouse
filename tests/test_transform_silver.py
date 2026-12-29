@@ -64,6 +64,17 @@ def test_duplicates_keep_one_copy_and_quarantine_the_rest(spark):
     assert [r["reasons"] for r in quarantine.collect()] == [["duplicate"], ["duplicate"]]
 
 
+def test_refunded_trip_is_kept_and_marked(spark):
+    bronze = union(
+        bronze_trips(spark, 1, fare_amount="10.0D"),
+        bronze_trips(spark, 1, fare_amount="-10.0D"),
+        bronze_trips(spark, 1, fare_amount="7.0D"),
+    )
+    silver, quarantine = split(bronze, zones(spark))
+    assert {float(r["fare_amount"]): r["is_reversed"] for r in silver.collect()} == {10.0: True, 7.0: False}
+    assert [r["reasons"] for r in quarantine.collect()] == [["negative_fare"]]
+
+
 def test_derived_columns(spark):
     row = split(bronze_trips(spark, trip_distance="5.0D", fare_amount="20.0D", tip_amount="5.0D",
                              payment_type="1L"), zones(spark))[0].first()

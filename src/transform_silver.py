@@ -107,6 +107,18 @@ def mark_duplicates(trips: DataFrame) -> DataFrame:
     )
 
 
+def mark_reversed(trips: DataFrame) -> DataFrame:
+    """Add is_reversed: true if a negative row cancels this trip's charge.
+
+    TLC records a refund or a dispute as a second row with the same trip and the
+    negated fare.
+    """
+    same_trip = [c for c in TRIP_KEY if c != "fare_amount"]
+    charge_and_refund = Window.partitionBy(*same_trip, F.abs("fare_amount"))
+    has_refund = F.coalesce(F.min("fare_amount").over(charge_and_refund) < 0, F.lit(False))
+    return trips.withColumn("is_reversed", has_refund)
+
+
 def add_details(trips: DataFrame) -> DataFrame:
     """Add the columns that analysts would otherwise compute themselves."""
     seconds = F.expr("timestampdiff(SECOND, pickup_at, dropoff_at)")
@@ -143,9 +155,9 @@ def read_zones(spark: SparkSession, landing: Path = LANDING) -> DataFrame:
 
 def split(bronze: DataFrame, zones: DataFrame) -> tuple[DataFrame, DataFrame]:
     """Return (silver, quarantine) for one month of bronze."""
-    checked = mark_duplicates(with_reasons(rename_and_cast(bronze)))
+    checked = mark_reversed(mark_duplicates(with_reasons(rename_and_cast(bronze))))
     good = checked.where(F.size("reasons") == 0).drop("reasons")
-    bad = checked.where(F.size("reasons") > 0)
+    bad = checked.where(F.size("reasons") > 0).drop("is_reversed")
     return add_zone_names(add_details(good), zones), bad
 
 
