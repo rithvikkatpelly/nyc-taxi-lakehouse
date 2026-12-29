@@ -121,7 +121,6 @@ Trips with a missing or zero passenger count stay in silver, marked by `has_pass
 ## Known limitations
 
 - **A failed silver check comes after the write.** Gold is protected, but silver itself holds the bad month until it is fixed or restored.
-
 - **The end of daylight saving time.** 1,001 trips on November 3, 2024 between 1 and 2 am seem to end before they start, because the clock was set back. They are real trips, but are quarantined.
 
 ## Roadmap
