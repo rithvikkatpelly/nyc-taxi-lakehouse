@@ -1,8 +1,10 @@
 FROM apache/airflow:3.4.1-python3.11
 
 USER root
+# update-ca-certificates gives Java its list of trusted sites, needed to download Delta.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends default-jre-headless procps \
+    && apt-get install -y --no-install-recommends ca-certificates-java default-jre-headless procps \
+    && update-ca-certificates --fresh \
     && rm -rf /var/lib/apt/lists/* \
     && install -d -o airflow -g root /opt/pipeline /opt/ivy
 

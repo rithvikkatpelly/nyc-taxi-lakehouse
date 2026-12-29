@@ -15,7 +15,7 @@ jobs:
       SPARK_DRIVER_MEMORY: 2g
     steps:
       - uses: actions/checkout@v5
-      - run: docker compose build
+      - run: docker compose build spark
       - run: docker compose run --rm spark pytest
       # Real data, through every layer. The two files have different column types and
       # names, and 2024-01 runs twice. Each step checks its own row counts.
