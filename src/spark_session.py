@@ -20,6 +20,8 @@ def get_spark(app_name: str = "nyc-taxi-lakehouse") -> SparkSession:
         .config("spark.sql.shuffle.partitions", "8")
         .config("spark.ui.showConsoleProgress", "false")
     )
+    if "SPARK_IVY_DIR" in os.environ:  # where the Airflow image keeps the Delta jars
+        builder = builder.config("spark.jars.ivy", os.environ["SPARK_IVY_DIR"])
     # Adds the Delta jar that matches the installed delta-spark and pyspark versions.
     spark = configure_spark_with_delta_pip(builder).getOrCreate()
     spark.sparkContext.setLogLevel("ERROR")

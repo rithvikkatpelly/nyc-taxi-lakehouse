@@ -1,0 +1,17 @@
+FROM apache/airflow:3.4.1-python3.11
+
+USER root
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends default-jre-headless procps \
+    && rm -rf /var/lib/apt/lists/* \
+    && install -d -o airflow -g root /opt/pipeline /opt/ivy
+
+USER airflow
+ENV SPARK_IVY_DIR=/opt/ivy
+COPY requirements.txt /tmp/requirements.txt
+RUN python -m venv /opt/pipeline \
+    && PIP_USER=false /opt/pipeline/bin/pip install --no-cache-dir -r /tmp/requirements.txt
+
+# Start Spark once so the Delta jars are downloaded into the image, not on every run.
+COPY src/config.py src/spark_session.py /tmp/warmup/
+RUN /opt/pipeline/bin/python /tmp/warmup/spark_session.py && chmod -R a+rwX /opt/ivy

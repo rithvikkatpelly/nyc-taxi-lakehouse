@@ -23,3 +23,22 @@ jobs:
       - run: docker compose run --rm spark python src/ingest_bronze.py --month 2023-01 2024-01 2024-01
       - run: docker compose run --rm spark python src/transform_silver.py --month 2023-01 2024-01 2024-01
       - run: docker compose run --rm spark python src/build_gold.py --month 2023-01 2024-01 2024-01
+
+  # The real Airflow setup: load one month, load it again, and prove nothing changed.
+  airflow:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      SPARK_DRIVER_MEMORY: 2g
+    steps:
+      - uses: actions/checkout@v5
+      - run: echo "AIRFLOW_UID=$(id -u)" >> "$GITHUB_ENV"
+      - run: docker compose up -d --build --quiet-pull
+      - run: scripts/backfill.sh 2024-01 2024-01
+      - run: scripts/backfill.sh 2024-01 2024-01 --rerun
+      - run: docker compose exec -T airflow-scheduler /opt/pipeline/bin/python /app/src/compare_versions.py --month 2024-01
+      - if: failure()
+        run: |
+          docker compose ps -a
+          docker compose logs --tail 60
+          docker compose exec -T airflow-scheduler bash -c 'find /opt/airflow/logs -name "attempt*" | xargs tail -n 40'

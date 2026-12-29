@@ -1,9 +1,89 @@
+x-airflow: &airflow
+  build:
+    context: .
+    dockerfile: Dockerfile.airflow
+  image: nyc-taxi-lakehouse-airflow
+  # On Linux, set AIRFLOW_UID to your own user id so that files in lake/ belong to you.
+  user: "${AIRFLOW_UID:-50000}:0"
+  environment: &airflow-env
+    AIRFLOW__CORE__EXECUTOR: LocalExecutor
+    AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+    AIRFLOW__CORE__EXECUTION_API_SERVER_URL: http://airflow-apiserver:8080/execution/
+    # No login page. Safe only because port 8080 is open to this computer alone.
+    AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_ALL_ADMINS: "true"
+    AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg://airflow:airflow@postgres/airflow
+    # Shared by the containers to trust each other. Set your own outside local use.
+    AIRFLOW__API_AUTH__JWT_SECRET: ${AIRFLOW_JWT_SECRET:-local-development-only-not-a-secret-local-development-only-not-a-secret}
+    AIRFLOW__API__WORKERS: "1"
+    AIRFLOW__SCHEDULER__ENABLE_HEALTH_CHECK: "true"
+    SPARK_DRIVER_MEMORY: ${SPARK_DRIVER_MEMORY:-3g}
+  volumes:
+    - .:/app
+    - ./dags:/opt/airflow/dags:ro
+    - airflow-logs:/opt/airflow/logs
+
 services:
-  # Run a step with: docker compose run --rm spark python src/<script>.py
+  # Runs one step without Airflow: docker compose run --rm spark python src/<script>.py
   spark:
+    profiles: [cli]
     build: .
     working_dir: /app
     volumes:
       - .:/app
     environment:
       SPARK_DRIVER_MEMORY: ${SPARK_DRIVER_MEMORY:-4g}
+
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: airflow
+      POSTGRES_PASSWORD: airflow
+      POSTGRES_DB: airflow
+    volumes:
+      - airflow-db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "airflow"]
+      interval: 5s
+      retries: 20
+
+  # Runs once: creates the database tables and the one-slot Spark pool.
+  airflow-init:
+    <<: *airflow
+    command: ["bash", "-c", "airflow db migrate && airflow pools set spark 1 'One Spark session at a time'"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  airflow-apiserver:
+    <<: *airflow
+    command: api-server
+    ports:
+      - "127.0.0.1:8080:8080"
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "http://localhost:8080/api/v2/monitor/health"]
+      interval: 10s
+      timeout: 10s
+      retries: 20
+      start_period: 20s
+    depends_on:
+      airflow-init:
+        condition: service_completed_successfully
+
+  airflow-dag-processor:
+    <<: *airflow
+    command: dag-processor
+    depends_on:
+      airflow-init:
+        condition: service_completed_successfully
+
+  # With LocalExecutor, the scheduler also runs the tasks, Spark included.
+  airflow-scheduler:
+    <<: *airflow
+    command: scheduler
+    depends_on:
+      airflow-apiserver:
+        condition: service_healthy
+
+volumes:
+  airflow-db:
+  airflow-logs:
