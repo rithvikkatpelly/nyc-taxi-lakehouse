@@ -1,16 +1,16 @@
 # NYC taxi lakehouse
 
-A batch pipeline that turns New York City's monthly yellow taxi files into clean, query-ready Delta Lake tables. It uses PySpark and a medallion design: raw data in bronze, cleaned data in silver, business tables in gold.
+A batch pipeline that turns New York City's monthly yellow taxi files into clean, query-ready Delta Lake tables. It uses PySpark and a medallion design: raw data in bronze, cleaned data in silver, business tables in gold. Airflow runs it month by month, with quality gates between the layers.
 
-**Status: in progress.** All three layers work and have run on every 2024 trip. Airflow is next; see the [roadmap](#roadmap).
+**Status: in progress.** The pipeline is complete and has loaded all of 2024 through Airflow. Timings on a laptop are next; see the [roadmap](#roadmap).
 
 ```mermaid
 flowchart LR
     tlc["NYC TLC<br/>monthly Parquet files"] --> landing["Landing<br/>files as downloaded"]
     landing --> bronze[("Bronze<br/>every row, one schema")]
-    bronze --> silver[("Silver<br/>clean, deduplicated")]
+    bronze -->|quality gate| silver[("Silver<br/>clean, deduplicated")]
     bronze -->|bad rows| quarantine[("Quarantine<br/>with a reason")]
-    silver --> gold[("Gold<br/>business tables")]
+    silver -->|quality gate| gold[("Gold<br/>business tables")]
 ```
 
 ## Results for 2024
@@ -23,27 +23,53 @@ flowchart LR
 
 Silver and quarantine add up to bronze exactly. By month, between 2.9% and 4.2% of rows are quarantined.
 
+After the full-year load, June was run again and compared with the previous table versions through Delta time travel. All six tables were identical.
+
 **What the gold tables show**
 
 - The busiest hour is Thursday at 6 pm, with about 8,900 trips in a typical week. The quietest is Tuesday at 3 am, with about 190.
-- JFK is the pickup zone with the most revenue: $154.7 million, from 1.9 million trips.
+- JFK is the pickup zone with the most revenue: $150.7 million, from 1.9 million trips.
 - Card tips come to 23% of the fare for trips that start in Manhattan and 6% in Brooklyn.
 
 ## Quick start
 
-Needs only Docker, with about 6 GB of memory available to it. Java, Spark and Delta Lake are inside the image.
+Needs only Docker, with 8 GB of memory available to it. Java, Spark, Delta Lake and Airflow are inside the images.
+
+**With Airflow**
 
 ```bash
-docker compose build
-docker compose run --rm spark python src/download.py --month 2024-01 2024-02 2024-03
-docker compose run --rm spark python src/ingest_bronze.py --month 2024-01 2024-02 2024-03
-docker compose run --rm spark python src/transform_silver.py --month 2024-01 2024-02 2024-03
-docker compose run --rm spark python src/build_gold.py --month 2024-01 2024-02 2024-03
+docker compose up -d --build
+scripts/backfill.sh 2024-01 2024-03             # load three months and wait
+scripts/backfill.sh 2024-02 2024-02 --rerun     # load one of them again
 ```
 
-`src/profile_bronze.py` shows how common each data problem is per month. Run the tests with `docker compose run --rm spark pytest`.
+Watch it at http://localhost:8080/dags/taxi_lakehouse. There is no login, because the page is only reachable from your own computer. Airflow names each run after the day its month ended, so January's run is dated February 1.
+
+Then show that the re-run changed nothing:
+
+```bash
+docker compose run --rm --build spark python src/compare_versions.py --month 2024-02
+```
+
+**One step at a time, without Airflow**
+
+```bash
+docker compose build spark
+docker compose run --rm spark python src/download.py --month 2024-01
+docker compose run --rm spark python src/ingest_bronze.py --month 2024-01
+docker compose run --rm spark python src/quality.py --layer bronze --month 2024-01
+docker compose run --rm spark python src/transform_silver.py --month 2024-01
+docker compose run --rm spark python src/quality.py --layer silver --month 2024-01
+docker compose run --rm spark python src/build_gold.py --month 2024-01
+```
 
 Every step can be run again for any month. It replaces that month and leaves the others alone.
+
+**Other commands**, all run with `docker compose run --rm spark`:
+
+- `python src/profile_bronze.py`: how common each data problem is per month
+- `python src/optimize_silver.py`: group silver files by pickup zone and compare query times
+- `pytest`: the tests
 
 ## Tables
 
@@ -86,9 +112,16 @@ Trips with a missing or zero passenger count stay in silver, marked by `has_pass
 - **Empty files are rejected.** Otherwise one would replace a good month with nothing.
 - **Pickup times have no time zone.** The files hold New York wall-clock times, so they are stored as `TIMESTAMP_NTZ` and never shifted.
 
+- **Refunds are taken out of revenue.** TLC records a refund as a second row with a negative fare. In 2024, 486,688 trips were cancelled this way. They still count as trips, but their $13.9 million is left out of revenue.
+- **Quality gates stop bad data from spreading.** They look for partial or wrong files, missing days, duplicates, impossible values, and more than 5% of rows in quarantine. If the silver check fails, gold keeps its last good version.
+- **One Spark job at a time.** All Spark tasks share an Airflow pool with a single slot, because two at once would not fit in a laptop's memory.
+- **Separate Python environments.** PySpark runs in its own virtual environment inside the Airflow image, so their dependencies can't conflict.
+- **Files grouped by pickup zone.** `ZORDER` needs several files per month to be useful, so the target file size is 16 MB instead of Delta's default of 1 GB. For one zone over the whole year, Delta then opens 14 files instead of 49.
+
 ## Known limitations
 
-- **Reversed charges.** 76% of negative fares cancel an earlier trip with the same times, zone and amount. The negative row is quarantined but the original stays, so gold revenue is about 1.4% too high.
+- **A failed silver check comes after the write.** Gold is protected, but silver itself holds the bad month until it is fixed or restored.
+
 - **The end of daylight saving time.** 1,001 trips on November 3, 2024 between 1 and 2 am seem to end before they start, because the clock was set back. They are real trips, but are quarantined.
 
 ## Roadmap
@@ -97,7 +130,7 @@ Trips with a missing or zero passenger count stay in silver, marked by `has_pass
 - [x] Download and idempotent bronze load
 - [x] Silver: cleaning rules, quarantine, deduplication, zone names
 - [x] Gold: daily zone stats, hourly demand, airport trips
-- [ ] Airflow: monthly schedule, quality gates, backfill
-- [ ] Table layout and query times
+- [x] Airflow: monthly schedule, quality gates, backfill
+- [ ] Load and query times on a laptop
 
 Data: [NYC Taxi and Limousine Commission trip records](https://www.nyc.gov/site/tlc/about/tlc-trip-record-data.page).

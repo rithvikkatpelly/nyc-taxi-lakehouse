@@ -39,10 +39,14 @@ def files_read(query: DataFrame) -> int:
 
 def measure(spark: SparkSession, table: Path, version: int, condition: str) -> tuple[int, float]:
     """Return (files read, median seconds) for a typical summary query."""
+    # Opened once, outside the timer. Opening an older version is slower than opening
+    # the newest one, which would make every "before" query look slow.
+    trips = spark.read.format("delta").option("versionAsOf", version).load(str(table))
+
     def query() -> DataFrame:
-        trips = spark.read.format("delta").option("versionAsOf", version).load(str(table))
         return trips.where(condition).agg(F.count("*"), F.avg("fare_amount"), F.avg("trip_minutes"))
 
+    query().collect()  # the first run also loads the version's file list
     seconds = []
     for _ in range(RUNS):
         start = time.perf_counter()

@@ -37,6 +37,7 @@ jobs:
       - run: scripts/backfill.sh 2024-01 2024-01
       - run: scripts/backfill.sh 2024-01 2024-01 --rerun
       - run: docker compose exec -T airflow-scheduler /opt/pipeline/bin/python /app/src/compare_versions.py --month 2024-01
+      - run: docker compose exec -T airflow-scheduler /opt/pipeline/bin/python /app/src/optimize_silver.py
       - if: failure()
         run: |
           docker compose ps -a
