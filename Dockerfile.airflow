@@ -1,12 +1,12 @@
 FROM apache/airflow:3.4.1-python3.11
 
+# Spark needs Java. The Airflow image has none and is too minimal for Debian's Java
+# packages to install correctly, so a complete Java 17 is copied in.
+COPY --from=eclipse-temurin:17-jre /opt/java/openjdk /opt/java/openjdk
+ENV JAVA_HOME=/opt/java/openjdk PATH="/opt/java/openjdk/bin:${PATH}"
+
 USER root
-# update-ca-certificates gives Java its list of trusted sites, needed to download Delta.
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates-java default-jre-headless procps \
-    && update-ca-certificates --fresh \
-    && rm -rf /var/lib/apt/lists/* \
-    && install -d -o airflow -g root /opt/pipeline /opt/ivy
+RUN install -d -o airflow -g root /opt/pipeline /opt/ivy
 
 USER airflow
 ENV SPARK_IVY_DIR=/opt/ivy
