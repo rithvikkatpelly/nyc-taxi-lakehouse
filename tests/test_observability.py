@@ -19,6 +19,11 @@ NOW = datetime(2026, 12, 29, 12, tzinfo=timezone.utc)
 COUNTS_2024 = {Month(2024, i): rows for i, rows in enumerate([
     2_964_624, 3_007_526, 3_582_628, 3_514_289, 3_723_833, 3_539_193,
     3_076_903, 2_979_183, 3_633_030, 3_833_771, 3_646_369, 3_668_371], start=1)}
+# Their quarantine rate, average fare and card tip rate.
+METRICS_2024 = {Month(2024, i): Metrics(*values) for i, values in enumerate([
+    (3.28, 18.49, 22.62), (3.60, 18.41, 22.60), (4.05, 19.15, 22.40), (2.91, 19.45, 22.32),
+    (2.91, 20.13, 22.13), (3.20, 19.94, 22.01), (3.42, 20.15, 21.55), (3.82, 20.37, 21.40),
+    (4.16, 20.65, 21.72), (4.02, 20.36, 21.97), (3.80, 19.74, 22.02), (4.13, 20.39, 22.17)], start=1)}
 JULY = Month(2024, 7)
 
 
@@ -51,7 +56,7 @@ def test_half_or_double_month_fails(factor):
 def test_months_without_enough_history_do_not_count_as_passed():
     result = check_monthly_volume(COUNTS_2024, Month(2024, 6))
     assert result.status == NO_HISTORY
-    assert "only 5 earlier months" in result.observed
+    assert "only 5 of them" in result.observed
 
 
 def test_a_gap_in_the_history_is_not_filled_with_older_months():
@@ -105,13 +110,19 @@ def test_small_changes_after_steady_months_are_not_drift():
 
 @pytest.mark.parametrize("july, check", [
     (Metrics(7.0, 19.0, 21.0), "quarantine rate drift"),
-    (Metrics(3.5, 25.0, 21.0), "average drift"),
+    (Metrics(3.5, 25.0, 21.0), "average fare drift"),
     (Metrics(3.5, 19.0, 12.0), "card tip rate drift"),
 ])
 def test_each_metric_is_watched_on_its_own(july, check):
     results = drift(july)
     assert results.pop(check) == FAILED
     assert set(results.values()) == {PASSED}
+
+
+@pytest.mark.parametrize("month", range(7, 13))
+def test_real_months_do_not_drift(month):
+    results = check_drift(METRICS_2024, Month(2024, month))
+    assert {r.status for r in results} == {PASSED}
 
 
 def test_drift_needs_history_too():
@@ -141,7 +152,7 @@ def test_all_checks_on_a_delta_table(spark, tables):
     results = observe(spark, Month(2024, 1), *tables, now=NOW, live=True)
     assert {r.check: r.status for r in results} == {
         "load freshness": PASSED, "monthly volume": NO_HISTORY, "daily volume": PASSED,
-        "quarantine rate drift": NO_HISTORY, "average drift": NO_HISTORY,
+        "quarantine rate drift": NO_HISTORY, "average fare drift": NO_HISTORY,
         "card tip rate drift": NO_HISTORY, "newest month": FAILED}
     assert results[0].observed == "loaded 28 days ago, on 2026-12-01"
     with pytest.raises(ValueError, match="2024-02 is not in bronze"):

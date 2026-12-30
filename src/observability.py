@@ -45,6 +45,8 @@ PUBLICATION_DELAY_MONTHS = 3
 # that part of the file is missing.
 MIN_SHARE_OF_MEDIAN_DAY = 0.25
 # Changes smaller than this share of the average never count as drift.
+# Without this, July 2024 would fail: its card tip rate fell from about 22.4% to 21.6%,
+# which is 3.2 standard deviations after six very similar months.
 SMALLEST_DRIFT = {"quarantined_pct": 0.25, "average_fare": 0.10, "card_tip_pct": 0.10}
 
 
@@ -82,7 +84,7 @@ def previous(values: dict[Month, float], month: Month) -> list[float]:
     return [values[m] for m in (month.minus(i) for i in range(1, HISTORY_MONTHS + 1)) if m in values]
 
 
-def compare(check: str, column: str | None, values: dict[Month, float], month: Month,
+def compare(check: str, values: dict[Month, float], month: Month,
             show: Callable[[float], str], smallest_margin: float = 0) -> CheckResult:
     """Fail if a month is more than 3 standard deviations from the 6 months before it.
 
@@ -91,17 +93,17 @@ def compare(check: str, column: str | None, values: dict[Month, float], month: M
     """
     history, found = previous(values, month), show(values[month])
     if len(history) < HISTORY_MONTHS:
-        return CheckResult(check, column, NO_HISTORY, f"the {HISTORY_MONTHS} months before",
-                           f"{found}, but only {len(history)} earlier months to compare with")
+        return CheckResult(check, None, NO_HISTORY, f"the {HISTORY_MONTHS} months before",
+                           f"{found}, but only {len(history)} of them are loaded")
 
     mean = statistics.mean(history)
     margin = max(MAX_DEVIATIONS * statistics.stdev(history), smallest_margin * mean)
-    return CheckResult(check, column, status(abs(values[month] - mean) <= margin),
+    return CheckResult(check, None, status(abs(values[month] - mean) <= margin),
                        f"{show(max(mean - margin, 0))} to {show(mean + margin)}", found)
 
 
 def check_monthly_volume(counts: dict[Month, int], month: Month) -> CheckResult:
-    return compare("monthly volume", None, counts, month, lambda rows: f"{rows:,.0f} rows")
+    return compare("monthly volume", counts, month, lambda rows: f"{rows:,.0f} rows")
 
 
 def check_drift(metrics: dict[Month, Metrics], month: Month) -> list[CheckResult]:
@@ -110,11 +112,11 @@ def check_drift(metrics: dict[Month, Metrics], month: Month) -> list[CheckResult
         return {m: getattr(metric, name) for m, metric in metrics.items()}
 
     return [
-        compare("quarantine rate drift", None, values("quarantined_pct"), month,
+        compare("quarantine rate drift", values("quarantined_pct"), month,
                 lambda pct: f"{pct:.2f}%", SMALLEST_DRIFT["quarantined_pct"]),
-        compare("average drift", "fare_amount", values("average_fare"), month,
+        compare("average fare drift", values("average_fare"), month,
                 lambda dollars: f"${dollars:.2f}", SMALLEST_DRIFT["average_fare"]),
-        compare("card tip rate drift", "tip_amount", values("card_tip_pct"), month,
+        compare("card tip rate drift", values("card_tip_pct"), month,
                 lambda pct: f"{pct:.2f}%", SMALLEST_DRIFT["card_tip_pct"]),
     ]
 
