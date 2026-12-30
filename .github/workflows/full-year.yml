@@ -1,0 +1,26 @@
+# Loads and checks all of 2024. Takes about half an hour, so it is started by hand:
+# Actions > Full year > Run workflow.
+name: Full year
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  full-year:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      SPARK_DRIVER_MEMORY: 2g
+      MONTHS: 2024-01 2024-02 2024-03 2024-04 2024-05 2024-06 2024-07 2024-08 2024-09 2024-10 2024-11 2024-12
+    steps:
+      - uses: actions/checkout@v5
+      - run: docker compose build spark
+      - run: docker compose run --rm spark python src/download.py --month $MONTHS
+      - run: docker compose run --rm spark python src/ingest_bronze.py --month $MONTHS
+      - run: docker compose run --rm spark python src/validate.py --layer bronze --month $MONTHS
+      - run: docker compose run --rm spark python src/transform_silver.py --month $MONTHS
+      - run: docker compose run --rm spark python src/validate.py --layer silver --month $MONTHS
+      - run: docker compose run --rm spark python src/build_gold.py --month $MONTHS

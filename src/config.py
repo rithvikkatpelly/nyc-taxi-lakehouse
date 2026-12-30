@@ -14,7 +14,9 @@ BRONZE_TRIPS = LAKE / "bronze" / "yellow_trips"
 SILVER_TRIPS = LAKE / "silver" / "yellow_trips"
 QUARANTINE_TRIPS = LAKE / "quarantine" / "yellow_trips"
 GOLD = LAKE / "gold"
+DQ_RESULTS = LAKE / "observability" / "dq_results"
 
+CONTRACTS = ROOT / "contracts"
 ZONES_FILE = "taxi_zone_lookup.csv"
 
 

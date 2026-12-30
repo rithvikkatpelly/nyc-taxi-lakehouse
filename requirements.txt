@@ -1,3 +1,5 @@
 # delta-spark and pyspark must be compatible: delta-spark 4.3 supports Spark 4.0 and 4.1.
 pyspark==4.0.2
 delta-spark==4.3.1
+great-expectations==1.25.0
+PyYAML>=6,<7
