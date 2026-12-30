@@ -85,6 +85,7 @@ Every step can be run again for any month. It replaces that month and leaves the
 
 **Other commands**, all run with `docker compose run --rm spark`:
 
+- `python src/validate.py --layer silver --month 2024-01`: check a month against its [data contract](contracts/silver_yellow_trips.yaml)
 - `python src/profile_bronze.py`: how common each data problem is per month
 - `python src/optimize_silver.py`: group silver files by pickup zone and compare query times
 - `python src/plot_demand.py`: redraw the demand heatmap
@@ -97,6 +98,7 @@ Every step can be run again for any month. It replaces that month and leaves the
 | `bronze/yellow_trips` | Row in the source file, with its file name and load time |
 | `silver/yellow_trips` | Clean trip, with zone names, duration, speed and tip percentage |
 | `quarantine/yellow_trips` | Rejected row, with a list of reasons |
+| `observability/dq_results` | Data quality check, layer and month: passed or failed, expected and found |
 | `gold/daily_zone_stats` | Day and pickup zone: trips, revenue, fares, card tips |
 | `gold/hourly_demand` | Month, weekday and hour: trips, and how many of those weekdays there were |
 | `gold/airport_trips` | Day, airport and direction: trips, revenue, fare, duration |
