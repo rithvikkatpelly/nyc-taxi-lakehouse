@@ -1,8 +1,8 @@
 # NYC taxi lakehouse
 
-A batch pipeline that turns New York City's monthly yellow taxi files into clean, query-ready Delta Lake tables. It uses PySpark and a medallion design: raw data in bronze, cleaned data in silver, business tables in gold. Airflow runs it month by month, with quality gates between the layers.
+[![Tests](https://github.com/rithvikkatpelly/nyc-taxi-lakehouse/actions/workflows/tests.yml/badge.svg)](https://github.com/rithvikkatpelly/nyc-taxi-lakehouse/actions/workflows/tests.yml)
 
-**Status: in progress.** The pipeline is complete and has loaded all of 2024 through Airflow. Timings on a laptop are next; see the [roadmap](#roadmap).
+A batch pipeline that turns New York City's monthly yellow taxi files into clean, query-ready Delta Lake tables. It uses PySpark and a medallion design: raw data in bronze, cleaned data in silver, business tables in gold. Airflow runs it month by month, with quality gates between the layers.
 
 ```mermaid
 flowchart LR
@@ -21,14 +21,32 @@ flowchart LR
 | Silver | 39,681,556 |
 | Quarantine | 1,488,164 (3.6%) |
 
-Silver and quarantine add up to bronze exactly. By month, between 2.9% and 4.2% of rows are quarantined.
+- **Full year in about 19 minutes** through Airflow on a MacBook Air (Apple M4), one month at a time.
+- **No rows lost.** Silver and quarantine add up to bronze exactly.
+- **Re-runs change nothing.** After the full-year load, June was loaded again and compared with the previous table versions through Delta time travel. All six tables were identical.
 
-After the full-year load, June was run again and compared with the previous table versions through Delta time travel. All six tables were identical.
+![Airflow grid: ten monthly runs, all six steps green in each](docs/airflow_grid.png)
+
+*The latest 10 of the 12 monthly runs.*
+
+**Faster queries for one pickup zone**
+
+Grouping the silver files by zone with `ZORDER` lets Delta skip most of them. Median of 7 runs on the same laptop:
+
+| Query over silver | Files opened | Time |
+|---|---|---|
+| JFK, all 12 months | 96 → 12 | 0.36 s → 0.18 s |
+| Bay Ridge, all 12 months | 96 → 12 | 0.34 s → 0.15 s |
+| One month, all zones | 8 → 5 | 0.11 s → 0.10 s |
+
+Part of the gain comes from having fewer, larger files. The last query can't skip by zone, so it barely changes.
 
 **What the gold tables show**
 
-- The busiest hour is Thursday at 6 pm, with about 8,900 trips in a typical week. The quietest is Tuesday at 3 am, with about 190.
-- JFK is the pickup zone with the most revenue: $150.7 million, from 1.9 million trips.
+![Heatmap of average taxi pickups by weekday and hour. Thursday at 6 pm is highest with 8,881; Tuesday at 3 am is lowest with 186](docs/demand_heatmap.png)
+
+- Demand peaks at 6 pm on weekdays, highest on Thursday. After midnight, weekends are far busier than weekdays.
+- JFK is the pickup zone with the most revenue: $150.7 million, from 1.9 million trips. Rides from JFK average a $64 fare and 44 minutes.
 - Card tips come to 23% of the fare for trips that start in Manhattan and 6% in Brooklyn.
 
 ## Quick start
@@ -69,6 +87,7 @@ Every step can be run again for any month. It replaces that month and leaves the
 
 - `python src/profile_bronze.py`: how common each data problem is per month
 - `python src/optimize_silver.py`: group silver files by pickup zone and compare query times
+- `python src/plot_demand.py`: redraw the demand heatmap
 - `pytest`: the tests
 
 ## Tables
@@ -116,20 +135,18 @@ Trips with a missing or zero passenger count stay in silver, marked by `has_pass
 - **Quality gates stop bad data from spreading.** They look for partial or wrong files, missing days, duplicates, impossible values, and more than 5% of rows in quarantine. If the silver check fails, gold keeps its last good version.
 - **One Spark job at a time.** All Spark tasks share an Airflow pool with a single slot, because two at once would not fit in a laptop's memory.
 - **Separate Python environments.** PySpark runs in its own virtual environment inside the Airflow image, so their dependencies can't conflict.
-- **Files grouped by pickup zone.** `ZORDER` needs several files per month to be useful, so the target file size is 16 MB instead of Delta's default of 1 GB. For one zone over the whole year, Delta then opens 14 files instead of 49.
+- **Files grouped by pickup zone.** `ZORDER` needs several files per month to be useful, so the target file size is 16 MB instead of Delta's default of 1 GB.
 
 ## Known limitations
 
 - **A failed silver check comes after the write.** Gold is protected, but silver itself holds the bad month until it is fixed or restored.
 - **The end of daylight saving time.** 1,001 trips on November 3, 2024 between 1 and 2 am seem to end before they start, because the clock was set back. They are real trips, but are quarantined.
 
-## Roadmap
+## Next steps
 
-- [x] Spark and Delta Lake in Docker
-- [x] Download and idempotent bronze load
-- [x] Silver: cleaning rules, quarantine, deduplication, zone names
-- [x] Gold: daily zone stats, hourly demand, airport trips
-- [x] Airflow: monthly schedule, quality gates, backfill
-- [ ] Load and query times on a laptop
+- Check silver before it is published, so that a failed check never leaves a bad month in the table
+- Handle the clock change in November instead of quarantining those trips
+- Cloud storage and a managed Spark service, for the full history since 2009
+- dbt for the gold tables
 
 Data: [NYC Taxi and Limousine Commission trip records](https://www.nyc.gov/site/tlc/about/tlc-trip-record-data.page).
