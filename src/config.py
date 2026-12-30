@@ -34,6 +34,11 @@ class Month:
             raise ValueError(f"expected a month like 2024-01, got {text!r}")
         return cls(int(match[1]), int(match[2]))
 
+    def minus(self, months: int) -> Month:
+        """The month that lies this many months earlier."""
+        index = self.year * 12 + (self.month - 1) - months
+        return Month(index // 12, index % 12 + 1)
+
     def __str__(self) -> str:
         return f"{self.year}-{self.month:02d}"
 

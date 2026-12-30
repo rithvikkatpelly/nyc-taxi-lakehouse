@@ -9,14 +9,14 @@ from pyspark.sql import functions as F
 
 from config import DQ_RESULTS, Month
 
-PASSED, FAILED = "passed", "failed"
+PASSED, FAILED, NO_HISTORY = "passed", "failed", "not enough history"
 
 
 @dataclass(frozen=True)
 class CheckResult:
     check: str             # what was checked, such as "range"
     column: str | None     # None if the check is about the whole table
-    status: str            # PASSED or FAILED
+    status: str            # PASSED, FAILED or NO_HISTORY
     expected: str
     observed: str
     failed_rows: int | None = None  # None if the check does not count rows
