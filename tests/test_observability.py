@@ -6,12 +6,13 @@ from pyspark.sql import functions as F
 
 from config import Month
 from dq_results import FAILED, NO_HISTORY, PASSED
-from helpers import bronze_trips
+from helpers import bronze_trips, zones
 from lake import replace_month
 from observability import (
-    check_daily_volume, check_load_freshness, check_monthly_volume, check_newest_month, observe,
-    trips_per_day,
+    Metrics, check_daily_volume, check_drift, check_load_freshness, check_monthly_volume,
+    check_newest_month, monthly_metrics, observe, trips_per_day,
 )
+from transform_silver import transform_month
 
 NOW = datetime(2026, 12, 29, 12, tzinfo=timezone.utc)
 # The real row counts of 2024.
@@ -89,20 +90,65 @@ def test_trips_per_day_ignores_dates_outside_the_month(spark):
     assert trips_per_day(rows, Month(2024, 1)) == {15: 2}
 
 
-# Everything together, on a Delta table
+# Drift
 
-def test_all_checks_on_a_delta_table(spark, tmp_path):
+STEADY = {Month(2024, i): Metrics(3.5, 19.0, 21.0) for i in range(1, 7)}
+
+
+def drift(july: Metrics) -> dict[str, str]:
+    return {r.check: r.status for r in check_drift(STEADY | {JULY: july}, JULY)}
+
+
+def test_small_changes_after_steady_months_are_not_drift():
+    assert set(drift(Metrics(4.0, 20.0, 22.0)).values()) == {PASSED}
+
+
+@pytest.mark.parametrize("july, check", [
+    (Metrics(7.0, 19.0, 21.0), "quarantine rate drift"),
+    (Metrics(3.5, 25.0, 21.0), "average drift"),
+    (Metrics(3.5, 19.0, 12.0), "card tip rate drift"),
+])
+def test_each_metric_is_watched_on_its_own(july, check):
+    results = drift(july)
+    assert results.pop(check) == FAILED
+    assert set(results.values()) == {PASSED}
+
+
+def test_drift_needs_history_too():
+    results = check_drift(STEADY, Month(2024, 6))
+    assert {r.status for r in results} == {NO_HISTORY}
+
+
+# Everything together, on Delta tables
+
+@pytest.fixture
+def tables(spark, tmp_path):
+    """January 2024 in bronze, silver and quarantine: 2 trips a day, one of them bad."""
     january = Month(2024, 1)
     rows = reduce(lambda a, b: a.unionByName(b), [
-        bronze_trips(spark, 2, tpep_pickup_datetime=f"TIMESTAMP_NTZ '2024-01-{day:02d} 10:00:00'")
-        for day in range(1, 32)
+        bronze_trips(spark, 1, tpep_pickup_datetime=f"TIMESTAMP_NTZ '2024-01-{day:02d} 10:00:00'",
+                     tpep_dropoff_datetime=f"TIMESTAMP_NTZ '2024-01-{day:02d} 10:15:00'",
+                     fare_amount=f"{fare}.0D", tip_amount="2.0D")
+        for day in range(1, 32) for fare in (10, -5)
     ]).coalesce(1).withColumn("_ingested_at", F.expr("TIMESTAMP '2026-12-01 00:00:00 UTC'"))
-    replace_month(rows, tmp_path / "bronze", january)
+    names = {name: tmp_path / name for name in ("bronze", "silver", "quarantine")}
+    replace_month(rows, names["bronze"], january)
+    transform_month(spark, january, zones(spark), *names.values())
+    return list(names.values())
 
-    results = observe(spark, january, tmp_path / "bronze", now=NOW, live=True)
+
+def test_all_checks_on_a_delta_table(spark, tables):
+    results = observe(spark, Month(2024, 1), *tables, now=NOW, live=True)
     assert {r.check: r.status for r in results} == {
         "load freshness": PASSED, "monthly volume": NO_HISTORY, "daily volume": PASSED,
-        "newest month": FAILED}
+        "quarantine rate drift": NO_HISTORY, "average drift": NO_HISTORY,
+        "card tip rate drift": NO_HISTORY, "newest month": FAILED}
     assert results[0].observed == "loaded 28 days ago, on 2026-12-01"
     with pytest.raises(ValueError, match="2024-02 is not in bronze"):
-        observe(spark, Month(2024, 2), tmp_path / "bronze", now=NOW)
+        observe(spark, Month(2024, 2), *tables, now=NOW)
+
+
+def test_metrics_on_a_delta_table(spark, tables):
+    _, silver, quarantine = tables
+    january = Month(2024, 1)
+    assert monthly_metrics(spark, january, silver, quarantine) == {january: Metrics(50.0, 10.0, 20.0)}

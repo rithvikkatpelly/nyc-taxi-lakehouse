@@ -6,6 +6,8 @@
     newest month     has the newest month arrived? (only with LIVE_DATA=true)
     monthly volume   is the row count in line with the 6 months before?
     daily volume     does every day of the month have a plausible number of trips?
+    drift            do the quarantine rate, average fare and card tip rate look like
+                     the 6 months before?
 
 Results are saved to dq_results under the layer "trends", before a failure ends the
 script with an error.
@@ -17,13 +19,15 @@ import calendar
 import os
 import statistics
 import sys
+from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from pyspark.sql import DataFrame, SparkSession
 from pyspark.sql import functions as F
 
-from config import BRONZE_TRIPS, Month
+from config import BRONZE_TRIPS, QUARANTINE_TRIPS, SILVER_TRIPS, Month
 from dq_results import FAILED, NO_HISTORY, PASSED, CheckResult, save_results
 from lake import read_month
 from spark_session import get_spark
@@ -40,6 +44,17 @@ PUBLICATION_DELAY_MONTHS = 3
 # Holidays and storms are quiet, but not this quiet. A day far below the median means
 # that part of the file is missing.
 MIN_SHARE_OF_MEDIAN_DAY = 0.25
+# Changes smaller than this share of the average never count as drift.
+SMALLEST_DRIFT = {"quarantined_pct": 0.25, "average_fare": 0.10, "card_tip_pct": 0.10}
+
+
+@dataclass(frozen=True)
+class Metrics:
+    """What a month of trips looks like in three numbers."""
+
+    quarantined_pct: float
+    average_fare: float
+    card_tip_pct: float
 
 
 def status(passed: bool) -> str:
@@ -59,20 +74,49 @@ def check_newest_month(newest: Month, now: datetime) -> CheckResult:
     return CheckResult("newest month", None, status(newest >= due), f"{due} or later", str(newest))
 
 
-def check_monthly_volume(counts: dict[Month, int], month: Month) -> CheckResult:
-    """Compare a month's rows with the months directly before it.
+def previous(values: dict[Month, float], month: Month) -> list[float]:
+    """The values of the months directly before this one, as far as they exist.
 
     Later months are ignored, so checking an old month again gives the same answer.
     """
-    history = [counts[m] for m in (month.minus(i) for i in range(1, HISTORY_MONTHS + 1)) if m in counts]
-    found = f"{counts[month]:,} rows"
+    return [values[m] for m in (month.minus(i) for i in range(1, HISTORY_MONTHS + 1)) if m in values]
+
+
+def compare(check: str, column: str | None, values: dict[Month, float], month: Month,
+            show: Callable[[float], str], smallest_margin: float = 0) -> CheckResult:
+    """Fail if a month is more than 3 standard deviations from the 6 months before it.
+
+    smallest_margin is a share of the average that is always allowed. After six very
+    similar months, 3 standard deviations are so narrow that harmless changes fail.
+    """
+    history, found = previous(values, month), show(values[month])
     if len(history) < HISTORY_MONTHS:
-        return CheckResult("monthly volume", None, NO_HISTORY, f"the {HISTORY_MONTHS} months before",
+        return CheckResult(check, column, NO_HISTORY, f"the {HISTORY_MONTHS} months before",
                            f"{found}, but only {len(history)} earlier months to compare with")
 
-    mean, margin = statistics.mean(history), MAX_DEVIATIONS * statistics.stdev(history)
-    return CheckResult("monthly volume", None, status(abs(counts[month] - mean) <= margin),
-                       f"{mean - margin:,.0f} to {mean + margin:,.0f} rows", found)
+    mean = statistics.mean(history)
+    margin = max(MAX_DEVIATIONS * statistics.stdev(history), smallest_margin * mean)
+    return CheckResult(check, column, status(abs(values[month] - mean) <= margin),
+                       f"{show(max(mean - margin, 0))} to {show(mean + margin)}", found)
+
+
+def check_monthly_volume(counts: dict[Month, int], month: Month) -> CheckResult:
+    return compare("monthly volume", None, counts, month, lambda rows: f"{rows:,.0f} rows")
+
+
+def check_drift(metrics: dict[Month, Metrics], month: Month) -> list[CheckResult]:
+    """Notice when the data changes its character, even though every row is valid."""
+    def values(name: str) -> dict[Month, float]:
+        return {m: getattr(metric, name) for m, metric in metrics.items()}
+
+    return [
+        compare("quarantine rate drift", None, values("quarantined_pct"), month,
+                lambda pct: f"{pct:.2f}%", SMALLEST_DRIFT["quarantined_pct"]),
+        compare("average drift", "fare_amount", values("average_fare"), month,
+                lambda dollars: f"${dollars:.2f}", SMALLEST_DRIFT["average_fare"]),
+        compare("card tip rate drift", "tip_amount", values("card_tip_pct"), month,
+                lambda pct: f"{pct:.2f}%", SMALLEST_DRIFT["card_tip_pct"]),
+    ]
 
 
 def check_daily_volume(trips_per_day: dict[int, int], month: Month) -> CheckResult:
@@ -110,12 +154,43 @@ def trips_per_day(bronze_month: DataFrame, month: Month) -> dict[int, int]:
     return {row["day"]: row["count"] for row in rows}
 
 
+def monthly_metrics(spark: SparkSession, month: Month, silver_table: Path,
+                    quarantine_table: Path) -> dict[Month, Metrics]:
+    """Metrics of this month and the months it is compared with."""
+    first = month.minus(HISTORY_MONTHS)
+    # Only uses the partition columns, so Delta skips all other months.
+    needed = f"year * 12 + month BETWEEN {first.year * 12 + first.month} AND {month.year * 12 + month.month}"
+
+    def read(table: Path) -> DataFrame:
+        return spark.read.format("delta").load(str(table)).where(needed)
+
+    quarantined = rows_per_month(read(quarantine_table))
+    is_card = F.col("tip_pct").isNotNull()  # cash tips are not recorded
+    silver = read(silver_table).groupBy("year", "month").agg(
+        F.count("*").alias("trips"),
+        F.avg("fare_amount").alias("fare"),
+        (100 * F.sum(F.when(is_card, F.col("tip_amount"))) / F.sum(F.when(is_card, F.col("fare_amount"))))
+        .alias("tip_pct"),
+    )
+    metrics = {}
+    for row in silver.collect():
+        m = Month(row["year"], row["month"])
+        bad = quarantined.get(m, 0)
+        metrics[m] = Metrics(100 * bad / (bad + row["trips"]), float(row["fare"]), float(row["tip_pct"] or 0))
+    return metrics
+
+
 def observe(spark: SparkSession, month: Month, bronze_table: Path = BRONZE_TRIPS,
+            silver_table: Path = SILVER_TRIPS, quarantine_table: Path = QUARANTINE_TRIPS,
             now: datetime | None = None, live: bool = LIVE_DATA) -> list[CheckResult]:
     now = now or datetime.now(timezone.utc)
     counts = rows_per_month(spark.read.format("delta").load(str(bronze_table)))
     if month not in counts:
         raise ValueError(f"{month} is not in bronze. Run: python src/ingest_bronze.py --month {month}")
+
+    metrics = monthly_metrics(spark, month, silver_table, quarantine_table)
+    if month not in metrics:
+        raise ValueError(f"{month} is not in silver. Run: python src/transform_silver.py --month {month}")
 
     bronze = read_month(spark, bronze_table, month)
     # As a number of seconds, so that no time zone can shift it on the way to Python.
@@ -124,6 +199,7 @@ def observe(spark: SparkSession, month: Month, bronze_table: Path = BRONZE_TRIPS
         check_load_freshness(datetime.fromtimestamp(loaded, timezone.utc), now),
         check_monthly_volume(counts, month),
         check_daily_volume(trips_per_day(bronze, month), month),
+        *check_drift(metrics, month),
     ]
     if live:
         results.append(check_newest_month(max(counts), now))
@@ -131,7 +207,7 @@ def observe(spark: SparkSession, month: Month, bronze_table: Path = BRONZE_TRIPS
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Check freshness and volume.")
+    parser = argparse.ArgumentParser(description="Check freshness, volume and drift.")
     parser.add_argument("--month", nargs="+", type=Month.parse, required=True, metavar="YYYY-MM")
     args = parser.parse_args()
 

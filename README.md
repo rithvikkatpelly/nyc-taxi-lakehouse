@@ -86,7 +86,7 @@ Every step can be run again for any month. It replaces that month and leaves the
 **Other commands**, all run with `docker compose run --rm spark`:
 
 - `python src/validate.py --layer silver --month 2024-01`: check a month against its [data contract](contracts/silver_yellow_trips.yaml)
-- `python src/observability.py --month 2024-07`: check freshness, and row counts per month and per day
+- `python src/observability.py --month 2024-07`: check freshness, volume and drift against the 6 months before
 - `python src/profile_bronze.py`: how common each data problem is per month
 - `python src/optimize_silver.py`: group silver files by pickup zone and compare query times
 - `python src/plot_demand.py`: redraw the demand heatmap
