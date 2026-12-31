@@ -25,6 +25,8 @@ jobs:
       - run: docker compose run --rm spark python src/build_gold.py --month 2023-01 2024-01 2024-01
       - run: docker compose run --rm spark python src/quality.py --layer bronze --month 2023-01 2024-01
       - run: docker compose run --rm spark python src/quality.py --layer silver --month 2023-01 2024-01
+      # Damage copies of January and make sure the right check fails each time.
+      - run: docker compose run --rm spark python src/break_on_purpose.py --month 2024-01
 
   # The real Airflow setup: load one month, load it again, and prove nothing changed.
   airflow:
@@ -41,6 +43,8 @@ jobs:
       - run: scripts/backfill.sh 2024-01 2024-01 --rerun
       - run: docker compose exec -T airflow-scheduler /opt/pipeline/bin/python /app/src/compare_versions.py --month 2024-01
       - run: docker compose exec -T airflow-scheduler /opt/pipeline/bin/python /app/src/optimize_silver.py
+      - name: The dashboard answers
+        run: curl --fail --silent --show-error --retry 20 --retry-delay 3 --retry-all-errors http://127.0.0.1:8501/_stcore/health
       # Break a month on purpose. Slack must hear about the failure and the recovery.
       - run: scripts/test_alert.sh 2024-02
       - name: Check the Slack messages

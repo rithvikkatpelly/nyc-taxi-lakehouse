@@ -24,3 +24,6 @@ jobs:
       - run: docker compose run --rm spark python src/transform_silver.py --month $MONTHS
       - run: docker compose run --rm spark python src/quality.py --layer silver --month $MONTHS
       - run: docker compose run --rm spark python src/build_gold.py --month $MONTHS
+      # July is the first month with the 6 earlier months that the drift checks need.
+      - run: docker compose run --rm spark python src/break_on_purpose.py --month 2024-07
+      - run: cat results/failure_tests.md
