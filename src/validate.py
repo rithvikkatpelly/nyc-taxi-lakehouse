@@ -68,7 +68,9 @@ def describe(outcome) -> tuple[str, int | None]:
         count = result["unexpected_count"]
         if not count:
             return "no failing rows", 0
-        examples = list(dict.fromkeys(str(value) for value in result.get("partial_unexpected_list", [])))[:3]
+        # Missing values say nothing, and whole rows are too long for a Slack message.
+        examples = list(dict.fromkeys(str(value) for value in result.get("partial_unexpected_list", [])
+                                      if value is not None and not isinstance(value, dict)))[:3]
         return f"{count:,} failing rows" + (f", such as {', '.join(examples)}" if examples else ""), count
     if "observed_value" in result:
         return f"{result['observed_value']:,}", None

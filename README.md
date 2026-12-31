@@ -11,6 +11,9 @@ flowchart LR
     bronze -->|quality gate| silver[("Silver<br/>clean, deduplicated")]
     bronze -->|bad rows| quarantine[("Quarantine<br/>with a reason")]
     silver -->|quality gate| gold[("Gold<br/>business tables")]
+    bronze & silver -.->|check results| results[("Check results")]
+    results -.-> dashboard["Streamlit dashboard"]
+    results -.-> slack["Slack alerts"]
 ```
 
 ## Results for 2024
@@ -21,7 +24,7 @@ flowchart LR
 | Silver | 39,681,556 |
 | Quarantine | 1,488,164 (3.6%) |
 
-- **Full year in about 19 minutes** through Airflow on a MacBook Air (Apple M4), one month at a time.
+- **Full year in about 25 minutes** through Airflow on a MacBook Air (Apple M4), one month at a time, with every quality check included.
 - **No rows lost.** Silver and quarantine add up to bronze exactly.
 - **Re-runs change nothing.** After the full-year load, June was loaded again and compared with the previous table versions through Delta time travel. All six tables were identical.
 
@@ -49,6 +52,40 @@ Part of the gain comes from having fewer, larger files. The last query can't ski
 - JFK is the pickup zone with the most revenue: $150.7 million, from 1.9 million trips. Rides from JFK average a $64 fare and 44 minutes.
 - Card tips come to 23% of the fare for trips that start in Manhattan and 6% in Brooklyn.
 
+## Data quality
+
+Every load is checked twice: 16 checks on bronze and 43 on silver. A failed check stops the run before the next layer, sends a Slack alert and is saved for the dashboard.
+
+| Check | Layer | Fails when |
+|---|---|---|
+| Schema, row count, empty values | both | The data breaks its contract ([bronze](contracts/bronze_yellow_trips.yaml), [silver](contracts/silver_yellow_trips.yaml)) |
+| Ranges, allowed values, duplicates | silver | The data breaks its contract. Bronze keeps bad rows on purpose |
+| Load freshness | bronze | The month was loaded more than 35 days ago |
+| Right month | bronze | Less than 99% of pickups are in the file's month |
+| Daily volume | bronze | A day has less than 25% of the month's typical trips |
+| Monthly volume | bronze | The row count is more than 3 standard deviations from the 6 months before |
+| Quarantine rate | silver | More than 5% of rows are rejected |
+| Drift | silver | The quarantine rate, average fare or card tip rate moves away from the 6 months before |
+
+The contract checks run in Great Expectations. The rest are custom, because they compare a month with its own history. The first 6 months have too little history for that, and are marked so instead of counted as passed.
+
+**Does it catch real problems?** `src/break_on_purpose.py` damages copies of July 2024 in 10 ways and runs the pipeline's own checks on each. The expected checks failed every time, and no others did:
+
+| Problem | Caught by | Found |
+|---|---|---|
+| The file ends after the 19th | Daily volume | 12 days with too few trips |
+| The file holds another month | Right month, daily volume | 0% of pickups in July |
+| Half of all rows are missing | Monthly volume | 1,537,646 rows |
+| The month was last loaded 60 days ago | Load freshness | 60 days |
+| 1,000 trips appear twice | Unique | 2,000 rows |
+| A column changes its type | Schema | `fare_amount` is a double, not a decimal |
+| 1% of distances are negative | Range | 30,100 rows |
+| 1% of trips have no pickup borough | Not empty | 30,100 rows |
+| Fares and tips are 30% too high | Average fare drift | $26.19 |
+| Half of all tips are not recorded | Card tip rate drift | 10.77% |
+
+In the last two, every single row is valid. Only the averages give the problem away. GitHub runs the seven cases that need no history on every push, and all ten in the full-year workflow.
+
 ## Quick start
 
 Needs only Docker, with 8 GB of memory available to it. Java, Spark, Delta Lake and Airflow are inside the images.
@@ -62,6 +99,8 @@ scripts/backfill.sh 2024-02 2024-02 --rerun     # load one of them again
 ```
 
 Watch it at http://localhost:8080/dags/taxi_lakehouse. There is no login, because the page is only reachable from your own computer. Airflow names each run after the day its month ended, so January's run is dated February 1.
+
+The data quality dashboard is at http://localhost:8501.
 
 Then show that the re-run changed nothing:
 
@@ -86,6 +125,7 @@ Every step can be run again for any month. It replaces that month and leaves the
 **Other commands**, all run with `docker compose run --rm spark`:
 
 - `python src/quality.py --layer silver --month 2024-07 --verbose`: list every check with what it expected and found
+- `python src/break_on_purpose.py --month 2024-07`: damage copies of a month and show which checks catch it
 - `python src/profile_bronze.py`: how common each data problem is per month
 - `python src/optimize_silver.py`: group silver files by pickup zone and compare query times
 - `python src/plot_demand.py`: redraw the demand heatmap
@@ -138,7 +178,6 @@ Trips with a missing or zero passenger count stay in silver, marked by `has_pass
 - **Averages can be combined.** Gold stores counts and sums next to averages, so months can be added up correctly. The tip rate is total tips divided by total fares, because one-cent fares distort an average of percentages.
 - **Empty files are rejected.** Otherwise one would replace a good month with nothing.
 - **Pickup times have no time zone.** The files hold New York wall-clock times, so they are stored as `TIMESTAMP_NTZ` and never shifted.
-
 - **Refunds are taken out of revenue.** TLC records a refund as a second row with a negative fare. In 2024, 486,688 trips were cancelled this way. They still count as trips, but their $13.9 million is left out of revenue.
 - **Quality gates stop bad data from spreading.** After bronze and after silver, Great Expectations checks the month against a [data contract](contracts/silver_yellow_trips.yaml), and custom checks compare its freshness, volume and averages with the 6 months before. If a check fails, the run stops and gold keeps its last good version.
 - **Alerts come from callbacks, not from an alert task.** An alert task at the end of the DAG would succeed and turn a failed run green in Airflow.
