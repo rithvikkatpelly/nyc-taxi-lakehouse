@@ -27,3 +27,25 @@ jobs:
       # July is the first month with the 6 earlier months that the drift checks need.
       - run: docker compose run --rm spark python src/break_on_purpose.py --month 2024-07
       - run: cat results/failure_tests.md
+      # Keep the check results, healthy and with one bad month, to open in the dashboard.
+      - run: mkdir -p check-results && cp -r lake/observability check-results/healthy
+      - name: Load an October file that ends after the 19th
+        run: |
+          docker compose run --rm -T spark python - <<'PYTHON'
+          from datetime import datetime
+          import pyarrow.compute as pc
+          import pyarrow.parquet as pq
+          file = "data/landing/yellow_tripdata_2024-10.parquet"
+          trips = pq.read_table(file)
+          pq.write_table(trips.filter(pc.less(trips["tpep_pickup_datetime"], datetime(2024, 10, 20))), file)
+          PYTHON
+          docker compose run --rm spark python src/ingest_bronze.py --month 2024-10
+          if docker compose run --rm spark python src/quality.py --layer bronze --month 2024-10; then
+            echo "The partial file was not caught"; exit 1
+          fi
+          cp -r lake/observability check-results/partial-october
+      - uses: actions/upload-artifact@v4
+        with:
+          name: check-results
+          path: check-results
+          include-hidden-files: true
