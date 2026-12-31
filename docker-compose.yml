@@ -33,6 +33,15 @@ services:
     environment:
       SPARK_DRIVER_MEMORY: ${SPARK_DRIVER_MEMORY:-4g}
 
+  # A stand-in for Slack that prints what it receives. For tests:
+  #   docker compose --profile test up -d fake-slack
+  fake-slack:
+    profiles: [test]
+    image: python:3.11-slim-bookworm
+    command: ["python", "-u", "/app/scripts/fake_slack.py"]
+    volumes:
+      - ./scripts:/app/scripts:ro
+
   postgres:
     image: postgres:16
     environment:
@@ -80,6 +89,10 @@ services:
   airflow-scheduler:
     <<: *airflow
     command: scheduler
+    environment:
+      <<: *airflow-env
+      # From .env. Only this container needs it, because it runs the tasks.
+      SLACK_WEBHOOK_URL: ${SLACK_WEBHOOK_URL:-}
     depends_on:
       airflow-apiserver:
         condition: service_healthy

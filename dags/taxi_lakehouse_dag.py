@@ -2,11 +2,17 @@
 
 Each run handles one month, taken from the run's data interval. Every step replaces
 its month, so runs can be retried or repeated freely.
+
+A failed check stops the run, so gold keeps its last good version. Slack hears about
+every failed run, with the checks that failed, and gets a short summary of every good one.
 """
 from __future__ import annotations
 
 import os
+import shlex
+import subprocess
 from datetime import datetime, timedelta, timezone
+from urllib.parse import quote
 
 from airflow.providers.standard.operators.bash import BashOperator
 from airflow.sdk import DAG
@@ -16,6 +22,30 @@ PROJECT = os.getenv("PROJECT_DIR", "/app")
 # PySpark lives in its own virtual environment, so its packages cannot clash with Airflow's.
 PYTHON = os.getenv("PIPELINE_PYTHON", "/opt/pipeline/bin/python")
 MONTH = "{{ data_interval_start.strftime('%Y-%m') }}"
+
+
+AIRFLOW_URL = os.getenv("AIRFLOW_PUBLIC_URL", "http://localhost:8080")
+
+
+def tell_slack(outcome: str, context) -> None:
+    """Run slack_alert.py in the pipeline's environment, which can read Delta tables."""
+    task = context["ti"]
+    link = f"{AIRFLOW_URL}/dags/{task.dag_id}/runs/{quote(task.run_id, safe='')}"
+    result = subprocess.run(
+        [*shlex.split(PYTHON), "src/slack_alert.py", "--outcome", outcome, "--step", task.task_id,
+         "--month", context["data_interval_start"].strftime("%Y-%m"),
+         "--since", task.start_date.isoformat(), "--link", link],
+        cwd=PROJECT, capture_output=True, text=True, timeout=120,
+    )
+    print(result.stdout, result.stderr if result.returncode else "")
+
+
+def alert_failure(context) -> None:
+    tell_slack("failure", context)
+
+
+def alert_success(context) -> None:
+    tell_slack("success", context)
 
 
 def step(task_id: str, script: str, **options) -> BashOperator:
@@ -46,6 +76,10 @@ with DAG(
         "execution_timeout": timedelta(minutes=30),
         # This pool has one slot: two Spark sessions at once would not fit in memory.
         "pool": "spark",
+        # Called once a step has used up its retries. The steps after it do not start, so
+        # there is one alert per run. An alert task at the end of the DAG would be wrong:
+        # its own success would mark the failed run as successful.
+        "on_failure_callback": alert_failure,
     },
     tags=["lakehouse"],
 ) as dag:
@@ -55,6 +89,6 @@ with DAG(
     check_bronze = step("quality_check_bronze", "quality.py --layer bronze", retries=0)
     silver = step("silver", "transform_silver.py")
     check_silver = step("quality_check_silver", "quality.py --layer silver", retries=0)
-    gold = step("gold", "build_gold.py")
+    gold = step("gold", "build_gold.py", on_success_callback=alert_success)
 
     download >> bronze >> check_bronze >> silver >> check_silver >> gold

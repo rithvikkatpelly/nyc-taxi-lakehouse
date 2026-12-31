@@ -85,12 +85,17 @@ Every step can be run again for any month. It replaces that month and leaves the
 
 **Other commands**, all run with `docker compose run --rm spark`:
 
-- `python src/validate.py --layer silver --month 2024-01`: check a month against its [data contract](contracts/silver_yellow_trips.yaml)
-- `python src/observability.py --month 2024-07`: check freshness, volume and drift against the 6 months before
+- `python src/quality.py --layer silver --month 2024-07 --verbose`: list every check with what it expected and found
 - `python src/profile_bronze.py`: how common each data problem is per month
 - `python src/optimize_silver.py`: group silver files by pickup zone and compare query times
 - `python src/plot_demand.py`: redraw the demand heatmap
 - `pytest`: the tests
+
+## Slack alerts
+
+Optional. Copy `.env.example` to `.env`, add the address of a [Slack incoming webhook](https://api.slack.com/messaging/webhooks), and run `docker compose up -d` again. A failed run posts the month, the failed checks and a link to Airflow. A good run posts one summary line.
+
+To see both, `scripts/test_alert.sh 2024-02` cuts a month short, waits for the pipeline to reject it, and then loads the complete file again.
 
 ## Tables
 
@@ -135,7 +140,8 @@ Trips with a missing or zero passenger count stay in silver, marked by `has_pass
 - **Pickup times have no time zone.** The files hold New York wall-clock times, so they are stored as `TIMESTAMP_NTZ` and never shifted.
 
 - **Refunds are taken out of revenue.** TLC records a refund as a second row with a negative fare. In 2024, 486,688 trips were cancelled this way. They still count as trips, but their $13.9 million is left out of revenue.
-- **Quality gates stop bad data from spreading.** They look for partial or wrong files, missing days, duplicates, impossible values, and more than 5% of rows in quarantine. If the silver check fails, gold keeps its last good version.
+- **Quality gates stop bad data from spreading.** After bronze and after silver, Great Expectations checks the month against a [data contract](contracts/silver_yellow_trips.yaml), and custom checks compare its freshness, volume and averages with the 6 months before. If a check fails, the run stops and gold keeps its last good version.
+- **Alerts come from callbacks, not from an alert task.** An alert task at the end of the DAG would succeed and turn a failed run green in Airflow.
 - **One Spark job at a time.** All Spark tasks share an Airflow pool with a single slot, because two at once would not fit in a laptop's memory.
 - **Separate Python environments.** PySpark runs in its own virtual environment inside the Airflow image, so their dependencies can't conflict.
 - **Files grouped by pickup zone.** `ZORDER` needs several files per month to be useful, so the target file size is 16 MB instead of Delta's default of 1 GB.
