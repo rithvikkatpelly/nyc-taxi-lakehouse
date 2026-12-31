@@ -69,6 +69,16 @@ Every load is checked twice: 16 checks on bronze and 43 on silver. A failed chec
 
 The contract checks run in Great Expectations. The rest are custom, because they compare a month with its own history. The first 6 months have too little history for that, and are marked so instead of counted as passed.
 
+![Dashboard for 2024: 12 months checked, 684 of 708 checks passed, none failing](docs/dashboard.png)
+
+*All of 2024. The 24 checks that did not pass are the ones without enough history.*
+
+When the October file is cut off after the 19th, two checks fail:
+
+![Dashboard with October in red: daily volume and monthly volume failed](docs/dashboard_failure.png)
+
+Both pictures show results from the full-year run on GitHub.
+
 **Does it catch real problems?** `src/break_on_purpose.py` damages copies of July 2024 in 10 ways and runs the pipeline's own checks on each. The expected checks failed every time, and no others did:
 
 | Problem | Caught by | Found |
@@ -133,7 +143,12 @@ Every step can be run again for any month. It replaces that month and leaves the
 
 ## Slack alerts
 
-Optional. Copy `.env.example` to `.env`, add the address of a [Slack incoming webhook](https://api.slack.com/messaging/webhooks), and run `docker compose up -d` again. A failed run posts the month, the failed checks and a link to Airflow. A good run posts one summary line.
+Optional. Copy `.env.example` to `.env`, add the address of a [Slack incoming webhook](https://api.slack.com/messaging/webhooks), and run `docker compose up -d` again. A failed run posts the month, the failed checks and a link to Airflow. A good run posts one summary line. This is what a February file that ends after the 19th leads to:
+
+> 🔴 **Taxi pipeline failed: 2024-02**<br>
+> 1 bronze check failed, so later steps did not run:<br>
+> • daily volume: expected more than 23,022 trips every day, found 10 days below that: 2024-02-20, 2024-02-21, 2024-02-22, 2024-02-23, 2024-02-24, ...<br>
+> Open the run in Airflow
 
 To see both, `scripts/test_alert.sh 2024-02` cuts a month short, waits for the pipeline to reject it, and then loads the complete file again.
 

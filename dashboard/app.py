@@ -100,7 +100,7 @@ def newest_load(results: pd.DataFrame) -> tuple[datetime, float] | None:
 def age_text(age: timedelta) -> str:
     hours = int(age.total_seconds() // 3600)
     if hours < 1:
-        return "under an hour"
+        return "<1 hour"
     if hours < 48:
         return f"{hours} hour{'s' if hours > 1 else ''}"
     return f"{hours // 24} days"
