@@ -1,24 +1,24 @@
-"""Checks that a data contract cannot express, because they need history or a clock.
+"""Checks that need history or a clock, which a data contract cannot express.
 
-    python src/observability.py --month 2024-07
+Used by quality.py. On bronze:
 
-    load freshness   was this month loaded recently?
-    newest month     has the newest month arrived? (only with LIVE_DATA=true)
-    monthly volume   is the row count in line with the 6 months before?
-    daily volume     does every day of the month have a plausible number of trips?
-    drift            do the quarantine rate, average fare and card tip rate look like
-                     the 6 months before?
+    load freshness    was this month loaded recently?
+    right month       are the trips from the month that the file is named after?
+    monthly volume    is the row count in line with the 6 months before?
+    daily volume      does every day of the month have a plausible number of trips?
+    newest month      has the newest month arrived? (only with LIVE_DATA=true)
 
-Results are saved to dq_results under the layer "trends", before a failure ends the
-script with an error.
+On silver:
+
+    quarantine rate   were too many rows rejected?
+    drift             do the quarantine rate, average fare and card tip rate look like
+                      the 6 months before?
 """
 from __future__ import annotations
 
-import argparse
 import calendar
 import os
 import statistics
-import sys
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -28,11 +28,9 @@ from pyspark.sql import DataFrame, SparkSession
 from pyspark.sql import functions as F
 
 from config import BRONZE_TRIPS, QUARANTINE_TRIPS, SILVER_TRIPS, Month
-from dq_results import FAILED, NO_HISTORY, PASSED, CheckResult, save_results
+from dq_results import FAILED, NO_HISTORY, PASSED, CheckResult
 from lake import read_month
-from spark_session import get_spark
 
-LAYER = "trends"
 HISTORY_MONTHS = 6
 MAX_DEVIATIONS = 3
 # The pipeline runs monthly, so an older load means that a run was missed.
@@ -44,6 +42,10 @@ PUBLICATION_DELAY_MONTHS = 3
 # Holidays and storms are quiet, but not this quiet. A day far below the median means
 # that part of the file is missing.
 MIN_SHARE_OF_MEDIAN_DAY = 0.25
+# 2024 ranges from 2.9% to 4.2%. Unlike drift, this also works without any history.
+MAX_QUARANTINED_PCT = 5.0
+# 2024 never has more than 0.002% of pickups outside the file's month.
+MIN_IN_MONTH_PCT = 99.0
 # Changes smaller than this share of the average never count as drift.
 # Without this, July 2024 would fail: its card tip rate fell from about 22.4% to 21.6%,
 # which is 3.2 standard deviations after six very similar months.
@@ -74,6 +76,17 @@ def check_load_freshness(loaded_at: datetime, now: datetime,
 def check_newest_month(newest: Month, now: datetime) -> CheckResult:
     due = Month(now.year, now.month).minus(PUBLICATION_DELAY_MONTHS)
     return CheckResult("newest month", None, status(newest >= due), f"{due} or later", str(newest))
+
+
+def check_right_month(in_month: int, rows: int, month: Month) -> CheckResult:
+    share = 100 * in_month / rows
+    return CheckResult("right month", None, status(share >= MIN_IN_MONTH_PCT),
+                       f"at least {MIN_IN_MONTH_PCT}% of pickups in {month}", f"{share:.2f}%")
+
+
+def check_quarantine_rate(pct: float) -> CheckResult:
+    return CheckResult("quarantine rate", None, status(pct <= MAX_QUARANTINED_PCT),
+                       f"at most {MAX_QUARANTINED_PCT}%", f"{pct:.2f}%")
 
 
 def previous(values: dict[Month, float], month: Month) -> list[float]:
@@ -182,49 +195,32 @@ def monthly_metrics(spark: SparkSession, month: Month, silver_table: Path,
     return metrics
 
 
-def observe(spark: SparkSession, month: Month, bronze_table: Path = BRONZE_TRIPS,
-            silver_table: Path = SILVER_TRIPS, quarantine_table: Path = QUARANTINE_TRIPS,
-            now: datetime | None = None, live: bool = LIVE_DATA) -> list[CheckResult]:
+def observe_bronze(spark: SparkSession, month: Month, bronze_table: Path = BRONZE_TRIPS,
+                   now: datetime | None = None, live: bool = LIVE_DATA) -> list[CheckResult]:
     now = now or datetime.now(timezone.utc)
     counts = rows_per_month(spark.read.format("delta").load(str(bronze_table)))
     if month not in counts:
         raise ValueError(f"{month} is not in bronze. Run: python src/ingest_bronze.py --month {month}")
 
-    metrics = monthly_metrics(spark, month, silver_table, quarantine_table)
-    if month not in metrics:
-        raise ValueError(f"{month} is not in silver. Run: python src/transform_silver.py --month {month}")
-
     bronze = read_month(spark, bronze_table, month)
     # As a number of seconds, so that no time zone can shift it on the way to Python.
     loaded = bronze.agg(F.max(F.unix_timestamp("_ingested_at"))).first()[0]
+    per_day = trips_per_day(bronze, month)
     results = [
         check_load_freshness(datetime.fromtimestamp(loaded, timezone.utc), now),
+        check_right_month(sum(per_day.values()), counts[month], month),
         check_monthly_volume(counts, month),
-        check_daily_volume(trips_per_day(bronze, month), month),
-        *check_drift(metrics, month),
+        check_daily_volume(per_day, month),
     ]
     if live:
         results.append(check_newest_month(max(counts), now))
     return results
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(description="Check freshness, volume and drift.")
-    parser.add_argument("--month", nargs="+", type=Month.parse, required=True, metavar="YYYY-MM")
-    args = parser.parse_args()
-
-    spark = get_spark("observability")
-    failed = False
-    for month in args.month:
-        results = observe(spark, month)
-        save_results(spark, results, LAYER, month)
-        print(month)
-        for result in results:
-            failed = failed or result.status == FAILED
-            print(f"  {result.status:18} {result}")
-    spark.stop()
-    sys.exit(1 if failed else 0)
-
-
-if __name__ == "__main__":
-    main()
+def observe_silver(spark: SparkSession, month: Month, silver_table: Path = SILVER_TRIPS,
+                   quarantine_table: Path = QUARANTINE_TRIPS) -> list[CheckResult]:
+    metrics = monthly_metrics(spark, month, silver_table, quarantine_table)
+    if month not in metrics:
+        return [CheckResult("quarantine rate", None, FAILED, f"at most {MAX_QUARANTINED_PCT}%",
+                            "no trips in silver")]
+    return [check_quarantine_rate(metrics[month].quarantined_pct), *check_drift(metrics, month)]

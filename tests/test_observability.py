@@ -10,7 +10,7 @@ from helpers import bronze_trips, zones
 from lake import replace_month
 from observability import (
     Metrics, check_daily_volume, check_drift, check_load_freshness, check_monthly_volume,
-    check_newest_month, monthly_metrics, observe, trips_per_day,
+    check_newest_month, monthly_metrics, observe_bronze, observe_silver, trips_per_day,
 )
 from transform_silver import transform_month
 
@@ -149,14 +149,18 @@ def tables(spark, tmp_path):
 
 
 def test_all_checks_on_a_delta_table(spark, tables):
-    results = observe(spark, Month(2024, 1), *tables, now=NOW, live=True)
+    bronze, silver, quarantine = tables
+    january = Month(2024, 1)
+    results = observe_bronze(spark, january, bronze, now=NOW, live=True)
     assert {r.check: r.status for r in results} == {
-        "load freshness": PASSED, "monthly volume": NO_HISTORY, "daily volume": PASSED,
-        "quarantine rate drift": NO_HISTORY, "average fare drift": NO_HISTORY,
-        "card tip rate drift": NO_HISTORY, "newest month": FAILED}
+        "load freshness": PASSED, "right month": PASSED, "monthly volume": NO_HISTORY,
+        "daily volume": PASSED, "newest month": FAILED}
     assert results[0].observed == "loaded 28 days ago, on 2026-12-01"
+    assert {r.check: r.status for r in observe_silver(spark, january, silver, quarantine)} == {
+        "quarantine rate": FAILED, "quarantine rate drift": NO_HISTORY,
+        "average fare drift": NO_HISTORY, "card tip rate drift": NO_HISTORY}
     with pytest.raises(ValueError, match="2024-02 is not in bronze"):
-        observe(spark, Month(2024, 2), *tables, now=NOW)
+        observe_bronze(spark, Month(2024, 2), bronze, now=NOW)
 
 
 def test_metrics_on_a_delta_table(spark, tables):

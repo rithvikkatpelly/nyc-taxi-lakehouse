@@ -1,17 +1,10 @@
-"""Check one layer of the lakehouse against its data contract.
+"""Run a data contract with Great Expectations. Used by quality.py.
 
-    python src/validate.py --layer bronze --month 2024-01
-    python src/validate.py --layer silver --month 2024-01
-
-The rules come from contracts/ and are run by Great Expectations. Every outcome is
-saved to the dq_results table first. Only then does a failed check end the script
-with an error, so failures are always on record.
+The rules themselves are in contracts/.
 """
 from __future__ import annotations
 
-import argparse
 import os
-import sys
 
 # Must be set before the import: do not send usage statistics.
 os.environ.setdefault("GX_ANALYTICS_ENABLED", "false")
@@ -20,14 +13,8 @@ import great_expectations as gx
 import great_expectations.expectations as gxe
 from pyspark.sql import DataFrame
 
-from config import BRONZE_TRIPS, SILVER_TRIPS, Month
-from contract import Contract, load_contract
-from dq_results import FAILED, PASSED, CheckResult, save_results
-from lake import read_month
-from spark_session import get_spark
-
-TABLES = {"bronze": BRONZE_TRIPS, "silver": SILVER_TRIPS}
-
+from contract import Contract
+from dq_results import FAILED, PASSED, CheckResult
 
 def check_schema(rows: DataFrame, contract: Contract) -> CheckResult:
     """Compare column names and exact types.
@@ -114,27 +101,3 @@ def validate(rows: DataFrame, contract: Contract) -> list[CheckResult]:
                                    expected, observed, failed_rows))
     return results
 
-
-def main() -> None:
-    parser = argparse.ArgumentParser(description="Check one layer against its data contract.")
-    parser.add_argument("--layer", choices=sorted(TABLES), required=True)
-    parser.add_argument("--month", nargs="+", type=Month.parse, required=True, metavar="YYYY-MM")
-    args = parser.parse_args()
-
-    spark = get_spark(f"validate-{args.layer}")
-    contract = load_contract(args.layer)
-    failed = False
-    for month in args.month:
-        results = validate(read_month(spark, TABLES[args.layer], month), contract)
-        save_results(spark, results, args.layer, month)
-        problems = [result for result in results if result.status == FAILED]
-        failed = failed or bool(problems)
-        print(f"{month} {args.layer}: {len(results) - len(problems)} of {len(results)} checks passed")
-        for problem in problems:
-            print(f"  FAILED {problem}")
-    spark.stop()
-    sys.exit(1 if failed else 0)
-
-
-if __name__ == "__main__":
-    main()

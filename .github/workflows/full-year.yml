@@ -20,8 +20,7 @@ jobs:
       - run: docker compose build spark
       - run: docker compose run --rm spark python src/download.py --month $MONTHS
       - run: docker compose run --rm spark python src/ingest_bronze.py --month $MONTHS
-      - run: docker compose run --rm spark python src/validate.py --layer bronze --month $MONTHS
+      - run: docker compose run --rm spark python src/quality.py --layer bronze --month $MONTHS
       - run: docker compose run --rm spark python src/transform_silver.py --month $MONTHS
-      - run: docker compose run --rm spark python src/validate.py --layer silver --month $MONTHS
+      - run: docker compose run --rm spark python src/quality.py --layer silver --month $MONTHS
       - run: docker compose run --rm spark python src/build_gold.py --month $MONTHS
-      - run: docker compose run --rm spark python src/observability.py --month $MONTHS

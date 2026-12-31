@@ -1,52 +1,61 @@
+from dataclasses import replace
 from functools import reduce
 
+import pytest
+from pyspark.sql import functions as F
+
 from config import Month
+from contract import load_contract
+from dq_results import FAILED, NO_HISTORY, PASSED, CheckResult
 from helpers import bronze_trips, zones
-from quality import check_bronze, check_silver
-from transform_silver import split
+from lake import replace_month
+from quality import check, summary
+from transform_silver import transform_month
 
 FEB = Month(2023, 2)
 
 
-def february(spark, days=28):
-    """One valid trip on each of the first days of February 2023."""
-    return reduce(lambda a, b: a.unionByName(b), [
-        bronze_trips(spark, 1, "2023-02",
-                     tpep_pickup_datetime=f"TIMESTAMP_NTZ '2023-02-{day:02d} 10:00:00'",
-                     tpep_dropoff_datetime=f"TIMESTAMP_NTZ '2023-02-{day:02d} 10:05:00'")
-        for day in range(1, days + 1)
-    ]).coalesce(1)
+@pytest.fixture
+def load(spark, tmp_path):
+    """Load February 2023 with one trip a day, then run the checks of one layer."""
+    tables = [tmp_path / name for name in ("bronze", "silver", "quarantine")]
+
+    def run(layer, days=range(1, 29), bad_days=(), file_month=FEB):
+        rows = reduce(lambda a, b: a.unionByName(b), [
+            bronze_trips(spark, 1, str(file_month), PULocationID="132", DOLocationID="161",
+                         tpep_pickup_datetime=f"TIMESTAMP_NTZ '2023-02-{day:02d} 10:00:00'",
+                         tpep_dropoff_datetime=f"TIMESTAMP_NTZ '2023-02-{day:02d} 10:15:00'",
+                         fare_amount="-5.0D" if day in bad_days else "10.0D")
+            for day in days
+        ]).coalesce(1).withColumn("_ingested_at", F.current_timestamp())
+        replace_month(rows, tables[0], file_month)
+        transform_month(spark, file_month, zones(spark), *tables)
+        contract = replace(load_contract(layer), min_rows=1)
+        results = check(spark, layer, file_month, contract, *tables)
+        return {r.check for r in results if r.status == FAILED}
+
+    return run
 
 
-def test_good_month_passes(spark):
-    bronze = february(spark)
-    assert check_bronze(bronze, FEB, min_rows=28) == []
-    assert check_silver(split(bronze, zones(spark))[0], 1, FEB) == []
+@pytest.mark.parametrize("layer", ["bronze", "silver"])
+def test_good_month_on_a_delta_table_passes(load, layer):
+    assert load(layer) == set()
 
 
-def test_partial_file_fails(spark):
-    assert check_bronze(february(spark, 3), FEB, min_rows=28) == ["only 3 rows, expected at least 28"]
+def test_cut_off_month_on_a_delta_table_fails(load):
+    assert load("bronze", days=range(1, 20)) == {"daily volume"}
 
 
-def test_wrong_file_fails(spark):
-    problems = check_bronze(february(spark, 3), Month(2023, 3), min_rows=1)
-    assert len(problems) == 1 and "wrong file" in problems[0]
+def test_wrong_file_on_a_delta_table_fails_in_both_layers(load):
+    march = Month(2023, 3)
+    assert load("bronze", file_month=march) == {"right month", "daily volume"}
+    assert load("silver", file_month=march) == {"row count", "quarantine rate"}
 
 
-def test_missing_days_and_too_many_bad_rows_are_both_reported(spark):
-    silver, _ = split(february(spark, 19), zones(spark))
-    assert check_silver(silver, 2, FEB) == [
-        "trips on 19 days, but the month has 28",
-        "9.5% of rows quarantined, the limit is 5.0%",
-    ]
+def test_too_many_rejected_rows_on_a_delta_table_fail(load):
+    assert load("silver", bad_days=(3, 4)) == {"quarantine rate"}
 
 
-def test_bad_rows_in_silver_are_caught(spark):
-    silver, _ = split(february(spark), zones(spark))
-    broken = silver.unionByName(silver.limit(1)).unionByName(silver.limit(1).selectExpr(
-        "* EXCEPT (trip_distance)", "-1.0D AS trip_distance"))
-    assert check_silver(broken, 0, FEB) == ["1 rows with impossible distances", "2 duplicate trips"]
-
-
-def test_empty_silver_fails(spark):
-    assert check_silver(split(february(spark, 1), zones(spark))[0].limit(0), 5, FEB) == ["no rows"]
+def test_summary_does_not_count_missing_history_as_passed():
+    results = [CheckResult("a", None, status, "", "") for status in (PASSED, PASSED, FAILED, NO_HISTORY)]
+    assert summary(results) == "2 of 4 checks passed, 1 failed, 1 not enough history"
