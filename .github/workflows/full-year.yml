@@ -27,8 +27,15 @@ jobs:
       # July is the first month with the 6 earlier months that the drift checks need.
       - run: docker compose run --rm spark python src/break_on_purpose.py --month 2024-07
       - run: cat results/failure_tests.md
-      # Keep the check results, healthy and with one bad month, to open in the dashboard.
-      - run: mkdir -p check-results && cp -r lake/observability check-results/healthy
+      # Print every check result, healthy and then with one bad month.
+      - &print-results
+        name: Print the check results
+        run: |
+          docker compose run --rm -T spark python - <<'PYTHON'
+          import sys
+          from deltalake import DeltaTable
+          DeltaTable("lake/observability/dq_results").to_pandas().to_csv(sys.stdout, index=False)
+          PYTHON
       - name: Load an October file that ends after the 19th
         run: |
           docker compose run --rm -T spark python - <<'PYTHON'
@@ -43,9 +50,4 @@ jobs:
           if docker compose run --rm spark python src/quality.py --layer bronze --month 2024-10; then
             echo "The partial file was not caught"; exit 1
           fi
-          cp -r lake/observability check-results/partial-october
-      - uses: actions/upload-artifact@v4
-        with:
-          name: check-results
-          path: check-results
-          include-hidden-files: true
+      - *print-results
