@@ -97,6 +97,20 @@ services:
       airflow-apiserver:
         condition: service_healthy
 
+  # Data quality results at http://127.0.0.1:8501. Reads lake/, never writes to it.
+  dashboard:
+    build:
+      context: .
+      dockerfile: Dockerfile.dashboard
+    ports:
+      - "127.0.0.1:8501:8501"
+    volumes:
+      - .:/app:ro
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8501/_stcore/health')"]
+      interval: 10s
+      retries: 12
+
 volumes:
   airflow-db:
   airflow-logs:

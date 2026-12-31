@@ -70,7 +70,8 @@ def check_load_freshness(loaded_at: datetime, now: datetime,
     age = now - loaded_at
     return CheckResult("load freshness", None, status(age <= timedelta(days=max_age_days)),
                        f"loaded in the last {max_age_days} days",
-                       f"loaded {age.days} days ago, on {loaded_at:%Y-%m-%d}")
+                       f"loaded {age.days} days ago, on {loaded_at:%Y-%m-%d}",
+                       value=age / timedelta(days=1), high=max_age_days)
 
 
 def check_newest_month(newest: Month, now: datetime) -> CheckResult:
@@ -86,7 +87,8 @@ def check_right_month(in_month: int, rows: int, month: Month) -> CheckResult:
 
 def check_quarantine_rate(pct: float) -> CheckResult:
     return CheckResult("quarantine rate", None, status(pct <= MAX_QUARANTINED_PCT),
-                       f"at most {MAX_QUARANTINED_PCT}%", f"{pct:.2f}%")
+                       f"at most {MAX_QUARANTINED_PCT}%", f"{pct:.2f}%",
+                       value=pct, high=MAX_QUARANTINED_PCT)
 
 
 def previous(values: dict[Month, float], month: Month) -> list[float]:
@@ -107,12 +109,14 @@ def compare(check: str, values: dict[Month, float], month: Month,
     history, found = previous(values, month), show(values[month])
     if len(history) < HISTORY_MONTHS:
         return CheckResult(check, None, NO_HISTORY, f"the {HISTORY_MONTHS} months before",
-                           f"{found}, but only {len(history)} of them are loaded")
+                           f"{found}, but only {len(history)} of them are loaded",
+                           value=values[month])
 
     mean = statistics.mean(history)
     margin = max(MAX_DEVIATIONS * statistics.stdev(history), smallest_margin * mean)
+    low, high = max(mean - margin, 0), mean + margin
     return CheckResult(check, None, status(abs(values[month] - mean) <= margin),
-                       f"{show(max(mean - margin, 0))} to {show(mean + margin)}", found)
+                       f"{show(low)} to {show(high)}", found, value=values[month], low=low, high=high)
 
 
 def check_monthly_volume(counts: dict[Month, int], month: Month) -> CheckResult:

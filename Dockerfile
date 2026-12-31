@@ -7,6 +7,7 @@ RUN apt-get update \
 
 WORKDIR /app
 COPY requirements.txt requirements-dev.txt ./
+COPY dashboard/requirements.txt dashboard/
 RUN pip install --no-cache-dir -r requirements-dev.txt
 
 # Start Spark once so the Delta jars are downloaded into the image, not on every run.

@@ -19,6 +19,9 @@ DQ_RESULTS = LAKE / "observability" / "dq_results"
 CONTRACTS = ROOT / "contracts"
 ZONES_FILE = "taxi_zone_lookup.csv"
 
+# The possible outcomes of a data quality check.
+PASSED, FAILED, NO_HISTORY = "passed", "failed", "not enough history"
+
 
 @dataclass(frozen=True, order=True)
 class Month:

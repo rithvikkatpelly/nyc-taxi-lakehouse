@@ -7,9 +7,7 @@ from pathlib import Path
 from pyspark.sql import DataFrame, SparkSession
 from pyspark.sql import functions as F
 
-from config import DQ_RESULTS, Month
-
-PASSED, FAILED, NO_HISTORY = "passed", "failed", "not enough history"
+from config import DQ_RESULTS, FAILED, NO_HISTORY, PASSED, Month  # noqa: F401
 
 
 @dataclass(frozen=True)
@@ -20,13 +18,18 @@ class CheckResult:
     expected: str
     observed: str
     failed_rows: int | None = None  # None if the check does not count rows
+    # For charts: the measured number and the range it should be in.
+    value: float | None = None
+    low: float | None = None
+    high: float | None = None
 
     def __str__(self) -> str:
         subject = f"{self.check} of {self.column}" if self.column else self.check
         return f"{subject}: expected {self.expected}, found {self.observed}"
 
 
-SCHEMA = "check STRING, column STRING, status STRING, expected STRING, observed STRING, failed_rows LONG"
+SCHEMA = ("check STRING, column STRING, status STRING, expected STRING, observed STRING, "
+          "failed_rows LONG, value DOUBLE, low DOUBLE, high DOUBLE")
 
 
 def save_results(spark: SparkSession, results: list[CheckResult], layer: str, month: Month,
