@@ -1,11 +1,11 @@
-from dataclasses import replace
+from dataclasses import astuple, replace
 from functools import reduce
 
 import pytest
 
 from config import Month
 from contract import Column, load_contract
-from dq_results import FAILED, PASSED, CheckResult, read_results, save_results
+from dq_results import FAILED, PASSED, SCHEMA, CheckResult, read_results, save_results
 from helpers import bronze_trips, zones
 from ingest_bronze import BRONZE_SCHEMA
 from pyspark.sql import functions as F
@@ -106,3 +106,9 @@ def test_rerun_replaces_only_its_own_layer_and_month(spark, tmp_path):
 
     rows = read_results(spark, table).select("month", "layer", "status").collect()
     assert sorted(map(tuple, rows)) == [(1, "bronze", PASSED), (1, "silver", PASSED), (2, "silver", PASSED)]
+
+
+def test_whole_numbers_fit_the_results_table(spark):
+    limit = CheckResult("load freshness", None, PASSED, "at most 35 days", "1 day", value=1, high=35)
+    row = spark.createDataFrame([astuple(limit)], SCHEMA).first()
+    assert (row["value"], row["low"], row["high"]) == (1.0, None, 35.0)

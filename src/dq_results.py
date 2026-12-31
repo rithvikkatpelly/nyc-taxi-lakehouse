@@ -23,6 +23,11 @@ class CheckResult:
     low: float | None = None
     high: float | None = None
 
+    def __post_init__(self) -> None:
+        for name in ("value", "low", "high"):  # Spark refuses whole numbers in a DOUBLE column
+            if (number := getattr(self, name)) is not None:
+                object.__setattr__(self, name, float(number))
+
     def __str__(self) -> str:
         subject = f"{self.check} of {self.column}" if self.column else self.check
         return f"{subject}: expected {self.expected}, found {self.observed}"
